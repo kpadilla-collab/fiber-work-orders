@@ -5,7 +5,7 @@
   const KEY = 'fiber-work-orders-v1';
   const $ = (id) => document.getElementById(id);
   const LABELS = {
-    team: 'Team', impact: 'Who is affected',     note: 'Note', delay_reason: 'Delay', follow_up: 'Follow-up opened', follow_up_of: 'Follow-up of',
+    team: 'Team', impact: 'Who is affected',     technician_out: 'Technician time off', note: 'Note', delay_reason: 'Delay', follow_up: 'Follow-up opened', follow_up_of: 'Follow-up of',
     new_order: 'New work order', imported: 'Imported', status: 'Status', customer: 'Customer', town: 'Town', issue: 'Issue', priority: 'Priority', assigned_to: 'Technician', created: 'Created', due: 'Due' };
 
   let state = L.emptyState();
@@ -29,6 +29,7 @@
   const teamTag = (team) => el('span', { className: 'team ' + team.toLowerCase(), textContent: team });
   const slaTag = (o) => (L.isExpedited(o) ? el('span', { className: 'sla', textContent: 'SLA: expedite' }) : null);
   const impactTag = (o) => (L.isOpen(o) && o.impact !== L.IMPACTS[0] ? el('span', { className: 'impact', textContent: o.impact }) : null);
+  const movedTag = (o) => { const n = L.isOpen(o) ? L.timesMoved(state, o.id) : 0; return n ? el('span', { className: 'moved', textContent: n === 1 ? 'Rescheduled once' : `Rescheduled ${n} times` }) : null; };
   const pill = (status) => el('span', { className: 'pill ' + status.toLowerCase().replace(' ', '-'), textContent: status });
   function say(text) { $('message').textContent = text; $('message').hidden = !text; }
 
@@ -115,7 +116,7 @@
       const best = dispatcher && L.isOpen(o) && (!o.assigned_to || why.length) ? L.recommend(state, o, today)[0] : null;
       return el('tr', { className: late ? 'late' : why.length ? 'risk' : 'row', onclick: () => openOrder(o.id) }, // the ID button's click reaches this too
         cell('ID', el('button', { type: 'button', textContent: o.id })), cell('Status', pill(o.status)),
-        cell('Customer', el('div', {}, o.customer, el('div', {}, teamTag(o.team), slaTag(o)))), cell('Town', o.town),
+        cell('Customer', el('div', {}, o.customer, el('div', {}, teamTag(o.team), slaTag(o), movedTag(o)))), cell('Town', o.town),
         cell('Issue', el('div', {}, impactTag(o), impactTag(o) ? el('br') : null, o.issue, ...why.map((w) => el('div', { className: 'resched', textContent: 'May need rescheduling: ' + w })),
           ...L.warnings(o).map((w) => el('div', { className: 'warn', textContent: 'Data to fix: ' + w })))),
         cell('Priority', el('span', { className: o.priority === 'High' ? 'high' : '', textContent: o.priority || 'Not set' })),
@@ -138,10 +139,27 @@
     const group = (title, list, empty) => el('section', {}, el('h2', {}, `${title} `, el('span', { className: 'muted', textContent: list.length })),
       list.length ? el('div', { className: 'cards' }, ...list.map((o) => card(o, today))) : el('p', { className: 'muted', textContent: empty }));
     const done = mine.filter((o) => !L.isOpen(o));
+    const waiting = mine.filter((o) => L.isOpen(o) && o.status !== 'In Progress');
+    const needsDate = (o) => L.rescheduleReasons(o, state, today).length > 0;
+    const moves = waiting.filter(needsDate);
     $('cards').replaceChildren(
+      user.name ? callInCard(today) : '',
       group('Working on now', mine.filter((o) => o.status === 'In Progress'), 'No job started.'),
-      group('Up next, most urgent first', mine.filter((o) => L.isOpen(o) && o.status !== 'In Progress'), 'Nothing waiting.'),
+      moves.length ? group('May need rescheduling, most urgent first', moves) : '',
+      group('Up next, most urgent first', waiting.filter((o) => !needsDate(o)), 'Nothing else waiting.'),
       done.length ? el('details', {}, el('summary', { textContent: `Finished (${done.length})` }), el('div', { className: 'cards' }, ...done.map((o) => card(o, today)))) : '');
+  }
+  function callInCard(today) {
+    const name = user.name, out = L.isOut(state, name, today), info = L.techInfo(state, name), calledIn = info.out_until >= today;
+    const set = (date, text) => quick(() => L.setTechnician(state, name, { out_until: date }, user, today), text);
+    const until = el('input', { type: 'date', min: today, value: calledIn ? info.out_until : '', onchange: () => until.value && set(until.value, `You are marked out through ${showDate(until.value)}. Dispatch can see it.`) });
+    const count = L.jobsToCover(state, name, today).length;
+    return el('section', { className: 'call-in' + (out ? ' out' : '') },
+      el('div', {}, el('strong', { textContent: out ? `You are out through ${showDate(L.awayUntil(state, name, today))}` : 'Cannot make it in?' }),
+        el('div', { className: 'muted', textContent: out ? `Dispatch has ${count} of your job${count === 1 ? '' : 's'} to cover.` : 'Dispatch will see it right away and cover your jobs.' })),
+      el('div', { className: 'bar' }, el('label', {}, 'Out through', until),
+        calledIn ? el('button', { type: 'button', textContent: 'Back to work', onclick: () => set('', 'Welcome back. Dispatch can see you are available.') })
+          : el('button', { type: 'button', textContent: 'Call in today', onclick: () => set(today, 'You are marked out today. Dispatch can see it.') })));
   }
   function card(o, today) {
     const late = L.isPastDue(o, today), why = L.rescheduleReasons(o, state, today);
@@ -157,7 +175,7 @@
     }
     buttons.push(button(o.status === 'In Progress' || o.status === 'Completed' ? 'Notes or more work' : 'Notes', () => { openOrder(o.id); $('note').focus(); }));
     return el('article', { className: `card ${o.team.toLowerCase()}${late ? ' late' : ''}` },
-      el('div', { className: 'card-top' }, teamTag(o.team), slaTag(o), pill(o.status), late ? el('span', { className: 'late-tag', textContent: lateBy(o, today) }) : null),
+      el('div', { className: 'card-top' }, teamTag(o.team), slaTag(o), movedTag(o), pill(o.status), late ? el('span', { className: 'late-tag', textContent: lateBy(o, today) }) : null),
       impactTag(o), el('h3', { textContent: o.issue }), el('p', {}, el('strong', { textContent: o.customer }), `, ${o.town}`),
       el('p', { className: 'muted', textContent: `${o.id} · Due ${showDate(o.due)} · Priority: ${o.priority || 'Not set'}` }),
       ...why.map((x) => el('p', { className: 'resched', textContent: x })), el('div', { className: 'actions' }, ...buttons));
@@ -179,11 +197,14 @@
     const form = el('form', { className: 'bar' }, el('label', {}, 'New technician', input), el('button', { type: 'submit', className: 'primary', textContent: 'Add technician' }));
     form.addEventListener('submit', (event) => { event.preventDefault(); quick(() => L.addTechnician(state, input.value, user), `${input.value.trim()} added.`); });
     $('admin-page').replaceChildren(el('h2', { textContent: 'Teams' }), el('div', { className: 'cards' }, ...L.TEAMS.map(teamCard)),
-      el('h2', { textContent: 'Technicians' }), el('div', { className: 'cards' }, ...state.technicians.map((t) => techCard(t, today, quick))), form);
+      el('h2', { textContent: 'Technicians' }), el('p', { className: 'muted', textContent: 'Time off and hours are entered by hand for now. A payroll system such as Paylocity could keep them current later.' }), el('div', { className: 'cards' }, ...state.technicians.map((t) => techCard(t, today, quick))), form);
   }
   // Used by the admin page (everything) and the dispatcher's Call-ins box (availability only).
   function techCard(t, today, run) {
-    const info = L.techInfo(state, t), out = L.isOut(state, t, today);
+    const info = L.techInfo(state, t), out = L.isOut(state, t, today), calledIn = info.out_until >= today, ot = L.overtime(state, t, today);
+    const vacation = info.vacation_until >= today && info.vacation_from;
+    const from = el('input', { type: 'date', value: vacation ? info.vacation_from : '' }), to = el('input', { type: 'date', value: vacation ? info.vacation_until : '' });
+    const hours = el('input', { type: 'number', min: 0, max: 168, step: 0.5, value: ot.hours == null ? '' : ot.hours, onchange: () => store({ hours: hours.value }) });
     const open = state.orders.filter((o) => o.assigned_to === t && L.isOpen(o));
     const store = (change) => run(() => L.setTechnician(state, t, change, user, today), `${t} updated.`);
     const pick = (label, field, options) => {
@@ -191,16 +212,27 @@
       fillSelect(select, options, info[field] || '');
       return el('label', {}, label, select);
     };
-    const until = el('input', { type: 'date', min: today, value: out ? info.out_until : '', onchange: () => until.value && store({ out_until: until.value }) });
+    const until = el('input', { type: 'date', min: today, value: calledIn ? info.out_until : '', onchange: () => until.value && store({ out_until: until.value }) });
     const count = (team) => open.filter((o) => o.team === team).length;
+    // While someone is out, the dispatcher can hand over each job here, most urgent first.
+    const cover = user.role === 'dispatcher' ? L.jobsToCover(state, t, today) : [];
+    const coverList = !cover.length ? null : el('div', {}, el('h3', { textContent: `Jobs to cover, most urgent first (${cover.length})` }), el('ul', { className: 'suggest' }, ...cover.map((o) => {
+      const best = L.recommend(state, o, today)[0];
+      return el('li', {}, el('div', {}, el('strong', { textContent: o.id }), ` ${o.issue}, ${o.town}. `, teamTag(o.team), ' ', impactTag(o), L.isPastDue(o, today) ? el('div', { className: 'late-tag', textContent: lateBy(o, today) }) : null),
+        best ? el('button', { type: 'button', textContent: `Assign ${best.name}${best.busy ? ' (busy)' : ''}`, onclick: () => run(() => L.assign(state, o.id, best.name, user), `${o.id} assigned to ${best.name}.`) }) : el('span', { className: 'muted', textContent: 'No one else is available' }));
+    })));
     return el('article', { className: 'card' },
-      el('div', { className: 'card-top' }, el('strong', { textContent: t }), el('span', { className: out ? 'late-tag' : 'ok', textContent: out ? 'Out through ' + showDate(info.out_until) : 'Available' })),
+      el('div', { className: 'card-top' }, el('strong', { textContent: t }), el('span', { className: out ? 'late-tag' : 'ok', textContent: out ? 'Out through ' + showDate(L.awayUntil(state, t, today)) : 'Available' })),
       el('p', { textContent: `${open.length} open: ${count('Residential')} residential, ${count('Business')} business. ${open.filter((o) => L.isPastDue(o, today)).length} past due.` }),
+      ot.hours != null ? el('p', {}, `${ot.hours} hours this week. `, ot.status ? el('span', { className: 'moved', textContent: ot.status }) : '') : null,
+      vacation && user.role !== 'admin' ? el('p', { textContent: `Vacation ${showDate(info.vacation_from)} to ${showDate(info.vacation_until)}` }) : null,
       el('div', { className: 'bar' },
         user.role === 'admin' ? pick('Team', 'team', [['', 'Both teams'], ...L.TEAMS.map((x) => [x, x])]) : null,
         user.role === 'admin' ? pick('Home town', 'town', [['', 'Not set'], ...Object.keys(L.TOWNS).map((n) => [n, n])]) : null,
         el('label', {}, 'Out through', until),
-        el('button', { type: 'button', textContent: out ? 'Back to work' : 'Called in today', onclick: () => store({ out_until: out ? '' : today }) })));
+        el('button', { type: 'button', textContent: calledIn ? 'Back to work' : 'Called in today', onclick: () => store({ out_until: calledIn ? '' : today }) })),
+      user.role === 'admin' ? el('div', { className: 'bar' }, el('label', {}, 'Vacation from', from), el('label', {}, 'Vacation to', to),
+        el('button', { type: 'button', textContent: 'Save vacation', onclick: () => store({ vacation_from: from.value, vacation_until: to.value }) }), el('label', {}, 'Hours this week', hours)) : null, coverList);
   }
 
   // ---------- one work order ----------
@@ -303,7 +335,7 @@
     $('suggest-area').append(el('ul', { className: 'suggest' }, ...list.map((r) => {
       const distance = r.miles == null ? 'Distance unknown' : r.miles === 0 ? `In ${o.town}` : `About ${r.miles} miles away`;
       const where = r.town ? `${distance} (${r.town}, ${r.from})` : distance;
-      return el('li', {}, el('div', {}, el('strong', { textContent: r.name }), ` ${r.match ? '' : `${r.team} team. `}${r.busy ? 'On a job now' : 'Available'}. ${where}. ${r.open} open order${r.open === 1 ? '' : 's'}.`),
+      return el('li', {}, el('div', {}, el('strong', { textContent: r.name }), ` ${r.match ? '' : `${r.team} team. `}${r.busy ? 'On a job now' : 'Available'}. ${where}. ${r.open} open order${r.open === 1 ? '' : 's'}.${r.overtime ? ` ${r.overtime} (${r.hours} hours).` : ''}`),
         el('button', { type: 'button', textContent: 'Assign', ariaLabel: 'Assign ' + r.name, onclick: () => act(() => L.assign(state, o.id, r.name, user)) }));
     })));
   }
@@ -363,7 +395,7 @@
     const today = L.localDate();
     const error = el('p', { className: 'error', role: 'alert' });
     const attempt = (change) => { try { save(change().state); render(); showTechnicians(); } catch (e) { error.textContent = e.message; } };
-    info('Call-ins', [error, ...state.technicians.map((t) => techCard(t, today, attempt))]);
+    info('Call-ins and coverage', [el('p', { className: 'muted', textContent: 'Entered by hand for now. A time-off system such as Paylocity could fill this in later.' }), error, ...state.technicians.map((t) => techCard(t, today, attempt))]);
   }
   function showMbs() {
     const updates = L.mbsUpdates(state);

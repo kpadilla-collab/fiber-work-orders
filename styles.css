@@ -88,6 +88,11 @@ details > summary { cursor: pointer; font-weight: 600; color: var(--blue); paddi
 .team.business { background: #12384f; color: #fff; }
 .sla { display: inline-block; padding: 0 7px; border: 1px solid #12384f; border-radius: 4px; font-size: 14px; font-weight: 600; color: #12384f; white-space: nowrap; margin: 2px 0; }
 .impact { display: inline-block; padding: 1px 8px; border-radius: 4px; font-size: 14px; font-weight: 600; background: var(--red); color: #fff; margin-bottom: 3px; }
+.moved { display: inline-block; padding: 1px 8px; border-radius: 4px; font-size: 14px; font-weight: 600; background: #fff3d1; color: #5c3900; margin: 2px 0; }
+.call-in { display: flex; flex-wrap: wrap; gap: 8px 24px; justify-content: space-between; align-items: center; background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; }
+.call-in.out { background: #fff3d1; border-color: #e0a100; }
+.call-in .bar { margin-top: 0; }
+.call-in button { min-height: 44px; }
 .ok { color: #1c5a30; font-weight: 600; }
 .segments { display: flex; }
 .segments button { border-radius: 0; margin-left: -1px; min-height: 44px; }

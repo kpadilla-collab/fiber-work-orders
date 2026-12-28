@@ -1,61 +1,53 @@
 # Fiber Work Orders
 
-An internal work order tool for a fiber field operations team. It is plain HTML, CSS and JavaScript with nothing to install.
+A work order tool for a fiber field team, with Technician, Dispatcher and Admin views.
 
 **Live app:** https://kpadilla-collab.github.io/fiber-work-orders/
 
-**Run it yourself** (or in a GitHub Codespace):
+**Run it yourself** (nothing to install), then open http://localhost:8000. Tests: `node --test`.
 
 ```
 git clone https://github.com/kpadilla-collab/fiber-work-orders.git && cd fiber-work-orders
 python3 -m http.server 8000
 ```
 
-Then open http://localhost:8000. To run the tests: `node --test` (Node 18 or later).
+## Messy sample rows
 
-## How the messy sample rows are handled
+| Row | What the app does |
+|---|---|
+| WO-1002, listed twice | Keeps one and reports the duplicate |
+| `medium`, `new`, `In progress` | Corrects the capitalization and logs it |
+| WO-1006, due `11/08/2026` | Reads it as November 8 and logs it |
+| WO-1005 no priority, WO-1008 completed with no technician, WO-1010 due before created | Loads and flags them for a person to fix |
+| Team and customers affected are not in the file | Guesses both and logs it |
 
-| Row | Problem | What the app does |
-|---|---|---|
-| WO-1002 (twice) | Same order, different capitalization | Keeps one, skips the other and reports it |
-| WO-1002, WO-1006 | `medium`, `new`, `In progress` | Corrects the capitalization and logs it |
-| WO-1006 | Due date is `11/08/2026` | Reads it as month/day, November 8, and logs it |
-| WO-1005 | No priority | Shows "Not set" and flags it |
-| WO-1008 | Completed with no technician | Loads it and flags it |
-| WO-1010 | Due before it was created | Loads it and flags it |
-| All rows | No team or number of customers affected | Guesses both from the customer name and issue, and logs it |
-
-Rows with no usable ID, status or dates are rejected with a reason. The Import report lists everything.
+Rows with no usable ID, status or dates are rejected with a reason.
 
 ## Assumptions
 
-- Status moves one step at a time. Any status can be cancelled, including Completed, and Cancelled is final.
-- An order due today is not past due yet.
-- The old export has no completion date, so average days open uses the due date for those orders and says it is estimated. Orders completed in the app use the real date.
-- Importing never overwrites an order already in the system.
-- Technicians see and update only their own orders. Dispatchers run the work orders. Admins manage technicians and see team totals.
-- Orders affecting more than one customer come first. After that, past due, then may need rescheduling, then the rest, with business orders first in each group because of their SLA. The brief gives no SLA time limit, so the app does not count down to one.
-- "Needs additional work" on a finished order opens a linked follow-up, so status never moves backwards.
-- "Nearest" is a straight line between town centers, based on the technician's current or next job.
+- Status moves one step at a time. Any status can be cancelled, and Cancelled is final.
+- The old export has no completion date, so average days open uses the due date and says so.
+- Orders affecting more customers come first, then past due, then may need rescheduling. Business goes first within each group because of its SLA.
+- More work on a finished order opens a linked follow-up, so status never moves backwards.
+- "Nearest" technician is a straight line between towns. Near overtime is 35 hours a week.
 
 ## What works and what does not
 
-Works: everything on the required list and both optional items. I also added notes, rescheduling flags, technician recommendations, call-ins and teams.
+Works: everything required, both optional items, plus notes, teams, time off, rescheduling flags and technician recommendations.
 
 Does not:
-- **Data is saved in one browser only.** Users do not share data. I chose this so the app runs with no setup.
-- **There is no login.** The three views show how roles behave but are not security.
-- **MBS is not connected.** Changes wait in a queue that shows what would be sent.
-- Technician changes, such as call-ins, are not in the audit log.
+- **Data stays in one browser.** Users do not share it. I chose this so the app runs with no setup.
+- **There is no login.** The views show how roles behave but are not security.
+- **Nothing is connected.** MBS updates wait in a queue. Time off and hours are entered by hand.
 
 ## How I used Claude
 
-I gave Claude the brief and sample data, then directed changes after seeing each version: the brand color, role views, one-tap technician actions, rescheduling flags and teams. Claude wrote the code, the tests and the first draft of this README, and published through my browser. [PROMPTS.md](PROMPTS.md) has my prompts and what came of each. [STEPS.md](STEPS.md) has the build log.
+I gave Claude the brief, then directed changes after seeing each version. Claude wrote the code, tests and first draft of this README. [PROMPTS.md](PROMPTS.md) has my prompts and results. [STEPS.md](STEPS.md) has the build log.
 
-## Before using real customer data
+## Before real customer data
 
-1. Move the data to a server and database, with logins and role checks on the server. Send MBS updates from there, never from the browser.
-2. Make the audit log impossible to edit, and record the real user.
-3. Confirm the date format, teams and true completion dates with the old vendor.
-4. Have someone fix the flagged orders, and compare totals with the old tool.
-5. Add backups and handle two people editing the same order.
+1. Add a server, database and logins, with role checks on the server.
+2. Make the audit log impossible to edit.
+3. Confirm the date format, teams and completion dates with the vendor, and fix flagged orders.
+4. Add backups and handle two people editing one order.
+5. Then connect MBS, Paylocity (time off, hours) and Zoho Desk (escalations to engineering or phone teams) through the server.

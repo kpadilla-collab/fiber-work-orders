@@ -212,7 +212,26 @@
   const isOpen = (o) => o.status !== 'Completed' && o.status !== 'Cancelled';
   const addDays = (d, n) => new Date(Date.parse(d) + n * 86400000).toISOString().slice(0, 10);
   const techInfo = (state, name) => (state.techInfo && state.techInfo[name]) || { out_until: '', town: '', team: '' };
-  const isOut = (state, name, today) => !!name && techInfo(state, name).out_until >= today;
+  // Two kinds of time off: a call-in (from now through out_until) and a planned vacation (a date range).
+  const onVacation = (i, date) => !!i.vacation_from && i.vacation_from <= date && date <= i.vacation_until;
+  const awayUntil = (state, name, date) => {
+    const i = techInfo(state, name);
+    return [i.out_until >= date ? i.out_until : '', onVacation(i, date) ? i.vacation_until : ''].sort().pop() || '';
+  };
+  const isOut = (state, name, today) => !!name && awayUntil(state, name, today) !== '';
+  // Will time off keep this technician from this job? Returns the reason, or ''.
+  function awayFor(state, name, due, today) {
+    const until = awayUntil(state, name, today), i = techInfo(state, name);
+    if (until && due <= until) return `${name} is out through ${until}`;
+    return due >= today && onVacation(i, due) ? `${name} is on vacation ${i.vacation_from} to ${i.vacation_until}` : '';
+  }
+  // Hours count only for the week they were entered (weeks start Sunday), so old numbers never linger.
+  const weekStart = (d) => addDays(d, -new Date(d + 'T00:00:00Z').getUTCDay());
+  function overtime(state, name, today) {
+    const i = techInfo(state, name);
+    if (i.hours == null || i.hours === '' || i.hours_week !== weekStart(today)) return { hours: null, status: '' };
+    return { hours: i.hours, status: i.hours >= 40 ? 'In overtime' : i.hours >= 35 ? 'Near overtime' : '' };
+  }
 
   // Why an open order may need a new date or a different technician.
   function rescheduleReasons(o, state, today) {
@@ -221,7 +240,8 @@
     if (o.delay_reason) why.push(o.delay_reason);
     if (o.status === 'In Progress' && o.due < today && !o.delay_reason) why.push('Still in progress after its due date');
     if (!tech) return why;
-    if (isOut(state, tech, today) && o.due <= techInfo(state, tech).out_until) why.push(`${tech} is out through ${techInfo(state, tech).out_until}`);
+    const away = awayFor(state, tech, o.due, today);
+    if (away) why.push(away);
     const others = state.orders.filter((x) => x.id !== o.id && x.assigned_to === tech && isOpen(x));
     const active = others.filter((x) => x.status === 'In Progress').map((x) => x.id);
     if (o.status === 'In Progress' && active.length) why.push(`${tech} is also in progress on ${active.join(', ')}`);
@@ -237,6 +257,12 @@
     const h = Math.sin((q[0] - p[0]) * rad / 2) ** 2 + Math.cos(p[0] * rad) * Math.cos(q[0] * rad) * Math.sin((q[1] - p[1]) * rad / 2) ** 2;
     return Math.round(7918 * Math.asin(Math.sqrt(h)));
   }
+  // Open jobs a technician cannot get to while out, most urgent first.
+  const jobsToCover = (state, name, today) => filterOrders(state, { sort: 'urgent' }, { role: 'dispatcher' }, today)
+    .filter((o) => o.assigned_to === name && isOpen(o) && awayFor(state, name, o.due, today));
+  // How many times the due date has been moved in this app. A customer moved once should not be moved again.
+  const timesMoved = (state, id) => state.audit.filter((a) => a.work_order_id === id && a.field === 'due' && a.old_value && !a.actor.endsWith('(cleanup)')).length;
+
   // Best guess at where a technician is: job in progress, then next job, then home town.
   function techLocation(state, name, exceptId) {
     const mine = state.orders.filter((o) => o.assigned_to === name && isOpen(o) && o.id !== exceptId).sort((a, b) => a.due.localeCompare(b.due));
@@ -245,14 +271,15 @@
     if (mine[0]) return { town: mine[0].town, from: 'next job ' + mine[0].id };
     return { town: techInfo(state, name).town, from: 'home town' };
   }
-  // Right team first, then free before busy, then nearest. Anyone out is left off.
+  // Right team first, then free before busy, then away from overtime, then nearest. Anyone out is left off.
   function recommend(state, o, today) {
-    return state.technicians.filter((t) => t !== o.assigned_to && !isOut(state, t, today)).map((name) => {
+    return state.technicians.filter((t) => t !== o.assigned_to && !isOut(state, t, today) && !awayFor(state, t, o.due, today)).map((name) => {
       const others = state.orders.filter((x) => x.assigned_to === name && isOpen(x) && x.id !== o.id);
       const place = techLocation(state, name, o.id);
       const team = techInfo(state, name).team || '';
-      return { name, team, match: !team || team === o.team, busy: others.some((x) => x.status === 'In Progress'), open: others.length, ...place, miles: place.town ? milesBetween(place.town, o.town) : null };
-    }).sort((a, b) => b.match - a.match || a.busy - b.busy || (a.miles ?? 1e9) - (b.miles ?? 1e9) || a.open - b.open || a.name.localeCompare(b.name));
+      const ot = overtime(state, name, today);
+      return { name, team, hours: ot.hours, overtime: ot.status, match: !team || team === o.team, busy: others.some((x) => x.status === 'In Progress'), open: others.length, ...place, miles: place.town ? milesBetween(place.town, o.town) : null };
+    }).sort((a, b) => b.match - a.match || a.busy - b.busy || !!a.overtime - !!b.overtime || (a.miles ?? 1e9) - (b.miles ?? 1e9) || a.open - b.open || a.name.localeCompare(b.name));
   }
 
   // ---------- who can do what ----------
@@ -369,12 +396,14 @@
   // The key never changes, so sending the same update twice can be recognized and ignored.
   const mbsUpdates = (state) => state.audit
     .map((a, i) => ({ key: `${a.work_order_id}-${i + 1}`, ...a }))
-    .filter((a) => a.field !== 'imported' && !a.actor.endsWith('(cleanup)'));
+    .filter((a) => a.field !== 'imported' && a.field !== 'technician_out' && !a.actor.endsWith('(cleanup)'));
 
-  // Dispatchers record call-ins. Only an admin adds technicians or changes their team and home town.
-  function setTechnician(state, name, change, user, today) {
-    if (!isDispatcher(user) && !isAdmin(user)) throw new Error('Only a dispatcher or admin can change technicians');
-    if (!isAdmin(user) && Object.keys(change).some((k) => k !== 'out_until')) throw new Error('Only an admin can change a team or home town');
+  // Technicians call in for themselves; dispatchers and admins can do it for anyone.
+  // Only an admin changes a team, home town, vacation or hours. This is the one place time off is set, so a
+  // time-off system such as Paylocity could feed it later. It stores dates only, never a reason.
+  function setTechnician(state, name, change, user, today, now = new Date()) {
+    if (!isDispatcher(user) && !isAdmin(user) && user.name !== name) throw new Error('You can only call in for yourself');
+    if (!isAdmin(user) && Object.keys(change).some((k) => k !== 'out_until')) throw new Error('Only an admin can change a team, home town, vacation or hours');
     if (!state.technicians.includes(name)) throw new Error('Technician not found');
     const info = { ...techInfo(state, name), ...change };
     if (change.out_until) {
@@ -382,10 +411,30 @@
       if (!info.out_until) throw new Error('Enter a valid date');
       if (info.out_until < today) throw new Error('The out-through date is in the past');
     }
+    if ('vacation_from' in change || 'vacation_until' in change) {
+      for (const f of ['vacation_from', 'vacation_until']) {
+        info[f] = info[f] ? parseDate(info[f]) : '';
+        if (info[f] === null) throw new Error('Enter a valid date');
+      }
+      if (!info.vacation_from !== !info.vacation_until) throw new Error('Enter both the first and last day of the vacation');
+      if (info.vacation_until < info.vacation_from) throw new Error('The vacation ends before it starts');
+    }
+    if ('hours' in change) {
+      const h = change.hours === '' ? '' : Number(change.hours);
+      if (h !== '' && !(h >= 0 && h <= 168)) throw new Error('Enter hours between 0 and 168');
+      info.hours = h;
+      info.hours_week = weekStart(today);
+    }
     info.team = normalizeTeam(info.team);
     info.town = clean(info.town);
     const next = structuredClone(state);
     next.techInfo = { ...next.techInfo, [name]: info };
+    // Log it on every open order whose coverage changed.
+    for (const o of next.orders) {
+      if (o.assigned_to !== name || !isOpen(o)) continue;
+      const before = awayFor(state, name, o.due, today), after = awayFor(next, name, o.due, today);
+      if (before !== after) audit(next, o.id, 'technician_out', before, after || `${name} is available`, actorName(user), now.toISOString());
+    }
     return { state: next };
   }
   function addTechnician(state, name, user) {
@@ -410,6 +459,7 @@
     return rescheduleReasons(o, state, today).length ? 1 : 2;
   }
   function filterOrders(state, f, user, today) {
+    const moved = new Map(state.orders.map((o) => [o.id, timesMoved(state, o.id)]));
     const words = key(f.search).split(' ').filter(Boolean);
     return state.orders
       .filter((o) => canSee(user, o))
@@ -427,7 +477,7 @@
       .sort((a, b) => {
         const byDue = a.due.localeCompare(b.due);
         if (f.sort !== 'urgent') return (byDue || a.id.localeCompare(b.id)) * (f.sort === 'desc' ? -1 : 1);
-        return reach(b) - reach(a) || urgency(a, state, today) - urgency(b, state, today) || isExpedited(b) - isExpedited(a) || byDue || rank(a) - rank(b) || a.id.localeCompare(b.id);
+        return reach(b) - reach(a) || urgency(a, state, today) - urgency(b, state, today) || isExpedited(b) - isExpedited(a) || (moved.get(b.id) > 0) - (moved.get(a.id) > 0) || byDue || rank(a) - rank(b) || a.id.localeCompare(b.id);
       });
   }
   function summary(orders, today, state = { orders }) {
@@ -453,7 +503,7 @@
     STATUSES, PRIORITIES, FIELDS, emptyState, parseDate, localDate, normalizeStatus, normalizePriority, parseCsv, toCsv,
     importCsv, warnings, isPastDue, validate, canSee, allowedStatuses, createOrder, updateOrder, changeStatus,
     addTechnician, filterOrders, summary, DELAYS, TOWNS, isOpen, daysBetween, techInfo, isOut, rescheduleReasons, recommend,
-    TEAMS, IMPACTS, isExpedited, guessTeam, guessImpact, setDelay, assign, addNote, needsMoreWork, mbsUpdates, setTechnician,
+    TEAMS, IMPACTS, isExpedited, guessTeam, guessImpact, jobsToCover, timesMoved, awayUntil, overtime, setDelay, assign, addNote, needsMoreWork, mbsUpdates, setTechnician,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Logic = api;
