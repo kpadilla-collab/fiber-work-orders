@@ -111,6 +111,7 @@ test('search, filters, sort and past due', () => {
   assert.deepEqual(ids({ search: 'nguyen buhler' }), ['WO-1001', 'WO-1006']);
   assert.deepEqual(ids({ town: 'Inman', status: 'Scheduled' }), ['WO-1010']);
   assert.deepEqual(ids({ priority: 'Not set' }), ['WO-1005']);
+  assert.deepEqual(ids({ flagged: true }), ['WO-1008', 'WO-1010', 'WO-1005']);
   assert.equal(ids({})[0], 'WO-1004');
   assert.equal(ids({ sort: 'desc' })[0], 'WO-1009');
   assert.equal(L.isPastDue(get(state, 'WO-1001'), '2026-11-04'), false);
@@ -121,6 +122,7 @@ test('summary', () => {
   const s = L.summary(sample().state.orders, TODAY);
   assert.deepEqual(s.byStatus, { New: 1, Scheduled: 3, 'In Progress': 2, Completed: 2, Cancelled: 1 });
   assert.equal(s.pastDue, 6);
+  assert.equal(s.flagged, 3);
   assert.equal(s.avgDaysOpen, 2);
   assert.equal(s.estimated, 2);
 });
