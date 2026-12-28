@@ -6,16 +6,18 @@
   const PRIORITIES = ['High', 'Medium', 'Low'];
   const NEXT = { New: 'Scheduled', Scheduled: 'In Progress', 'In Progress': 'Completed' };
   const TEAMS = ['Residential', 'Business'];
-  const ACCOUNTS = ['Standard', 'MDU bulk agreement', 'Top revenue account', 'Enterprise SLA'];
+  const ACCOUNTS = ['Standard', 'MDU bulk agreement', 'Top revenue account', 'Enterprise SLA', 'Hospital', 'School district'];
+  const CRITICAL = ['Hospital', 'School district'];
+  const guessAccount = (customer) => (/\bhospital\b|\bmedical center\b/i.test(customer) ? 'Hospital' : /\bUSD\b|\bschools?\b/i.test(customer) ? 'School district' : ACCOUNTS[0]);
   const SERVICES = ['Service down', 'Service degraded', 'No outage'];
   // Starting values, not IdeaTek policy. An admin can change them.
-  const POINTS = { home: 1, business: 10, mdu: 20, revenue: 30, enterprise: 40, weekend: 20 };
+  const POINTS = { home: 1, business: 10, mdu: 20, revenue: 30, enterprise: 40, weekend: 20, repeat: 5 };
   const LINE_DAMAGE = /fiber cut|cut fiber|conduit|pedestal|outage/i;
   const PLACEHOLDER_HOMES = 10; // stands in for line damage until someone counts
   const COUNTS = ['homes_affected', 'businesses_affected'];
-  const FIELDS = ['team', 'account', 'service', 'homes_affected', 'businesses_affected', 'customer', 'town', 'issue', 'priority', 'assigned_to', 'created', 'due'];
+  const FIELDS = ['team', 'account', 'service', 'homes_affected', 'businesses_affected', 'customer', 'town', 'issue', 'priority', 'assigned_to', 'created', 'due', 'arrive_by', 'est_hours'];
   const REQUIRED_HEADERS = ['id', 'customer', 'town', 'issue', 'priority', 'status', 'assigned_to', 'created', 'due'];
-  const EXPORT_HEADERS = [...REQUIRED_HEADERS, 'completed_on', 'delay_reason', 'team', 'account', 'service', ...COUNTS];
+  const EXPORT_HEADERS = [...REQUIRED_HEADERS, 'completed_on', 'delay_reason', 'team', 'account', 'service', ...COUNTS, 'arrive_by', 'est_hours', 'calls'];
   const MORE_WORK = 'Needs additional work';
   const DELAYS = ['Taking longer than expected', 'Running behind', 'Waiting on parts or access', MORE_WORK];
   // Approximate town centers, used only for straight-line distance.
@@ -64,6 +66,8 @@
     if (LINE_DAMAGE.test(issue)) return { homes_affected: PLACEHOLDER_HOMES, businesses_affected: team === 'Business' ? 1 : 0, counts_confirmed: false };
     return { homes_affected: team === 'Business' ? 0 : 1, businesses_affected: team === 'Business' ? 1 : 0, counts_confirmed: true };
   }
+  const parseTime = (v) => (clean(v) === '' ? '' : /^([01]\d|2[0-3]):[0-5]\d$/.test(clean(v)) ? clean(v) : null);
+  const parseHours = (v) => (clean(v) === '' ? '' : Number(v) > 0 && Number(v) <= 80 ? Number(v) : null);
   const parseCount = (v) => (clean(v) === '' ? 0 : /^\d{1,6}$/.test(clean(v)) ? Number(clean(v)) : null);
   // Reuse a spelling already in the system, so "buhler" and "Buhler" stay one town.
   const matchKnown = (value, known) => known.find((k) => key(k) === key(value)) || clean(value);
@@ -151,12 +155,13 @@
       const impact = !noCounts && !blank(raw.service);
       const counts = noCounts ? guessCounts(finalTeam, raw.issue) : { homes_affected: homes, businesses_affected: businesses, counts_confirmed: true };
       const order = {
-        id, team: finalTeam, account: pick(ACCOUNTS, raw.account) || ACCOUNTS[0], service: pick(SERVICES, raw.service) || guessService(raw.issue), ...counts, customer: raw.customer, issue: raw.issue, status, created, due,
+        id, team: finalTeam, account: pick(ACCOUNTS, raw.account) || guessAccount(raw.customer), service: pick(SERVICES, raw.service) || guessService(raw.issue), ...counts, customer: raw.customer, issue: raw.issue, status, created, due,
         town: matchKnown(raw.town, next.orders.map((o) => o.town)),
         priority: priority || '',
         assigned_to: matchKnown(raw.assigned_to, next.technicians),
         completed_on: status === 'Completed' ? completed : '',
         delay_reason: DELAYS.find((d) => key(d) === key(raw.delay_reason)) || '',
+        arrive_by: parseTime(raw.arrive_by) || '', est_hours: parseHours(raw.est_hours) || '', calls: parseCount(raw.calls) || 1,
       };
 
       const existing = next.orders.find((o) => o.id === id);
@@ -175,6 +180,10 @@
       audit(next, id, 'imported', '', `CSV line ${line}`, actor, at);
       if (!impact) { guessedImpact++; for (const f of ['service', ...COUNTS]) if (String(raw[f] ?? '') !== String(order[f])) audit(next, id, f, raw[f], order[f], actor + ' (cleanup)', at); }
       if (!team) { guessed++; audit(next, id, 'team', raw.team, order.team, actor + ' (cleanup)', at); }
+      if (!raw.account && order.account !== ACCOUNTS[0]) {
+        audit(next, id, 'account', '', order.account, actor + ' (cleanup)', at);
+        report.notes.push({ line, id, note: `Account type was guessed as ${order.account} from the customer name` });
+      }
       for (const [f, from, to] of changes) {
         audit(next, id, f, from, to, actor + ' (cleanup)', at);
         report.notes.push({ line, id, note: `${f}: "${from}" became "${to || 'Not set'}"` });
@@ -218,10 +227,14 @@
       else if (value[f].length > 200) errors[f] = 'Keep this under 200 characters';
     }
     if (!value.team) errors.team = 'Choose Residential or Business';
+    value.arrive_by = parseTime(input.arrive_by);
+    value.est_hours = parseHours(input.est_hours);
+    if (value.arrive_by === null) errors.arrive_by = 'Enter a time such as 09:30';
+    if (value.est_hours === null) errors.est_hours = 'Enter hours between 0 and 80, or leave blank';
     if (!value.service) errors.service = 'Choose one';
     for (const f of COUNTS) if (value[f] === null) errors[f] = 'Enter a whole number';
     if (value.homes_affected === 0 && value.businesses_affected === 0 && value.team) value[value.team === 'Business' ? 'businesses_affected' : 'homes_affected'] = 1;
-    if (value.account === 'Enterprise SLA' && value.team !== 'Business') errors.account = 'Enterprise SLA is for the Business team';
+    if ((value.account === 'Enterprise SLA' || CRITICAL.includes(value.account)) && value.team !== 'Business') errors.account = `${value.account} is for the Business team`;
     if (!value.priority) errors.priority = 'Choose High, Medium or Low';
     if (!value.created) errors.created = 'Enter a valid date';
     if (!value.due) errors.due = 'Enter a valid date';
@@ -256,10 +269,61 @@
     return { hours: i.hours, status: i.hours >= 40 ? 'In overtime' : i.hours >= 35 ? 'Near overtime' : '' };
   }
 
+  // Standard job times in hours. A dispatcher can type over them. Business jobs are allowed half again as long.
+  // Discovery notes in MBS could supply better numbers later.
+  const JOB_HOURS = [[/fiber cut|conduit|pedestal/i, 4], [/install/i, 3], [/replac/i, 1.5], [/swap/i, 1], [/slow|drop|static|signal|intermittent/i, 1.5]];
+  function estimateHours(o) {
+    if (o.est_hours) return o.est_hours;
+    const hit = JOB_HOURS.find(([words]) => words.test(o.issue));
+    return (hit ? hit[1] : 2) * (o.team === 'Business' ? 1.5 : 1);
+  }
+  // Arrival and finish times come from the status changes the technician already makes.
+  function jobTimes(state, o) {
+    const at = (to) => { const a = state.audit.find((x) => x.work_order_id === o.id && x.field === 'status' && x.new_value === to && !x.actor.endsWith('(cleanup)')); return a ? new Date(a.changed_at) : null; };
+    const start = at('In Progress'), end = at('Completed');
+    return { start, end, hours: start && end ? (end - start) / 3600000 : null };
+  }
+  function arrivedOnTime(state, o) {
+    const { start } = jobTimes(state, o);
+    if (!start) return null;
+    const day = localDate(start), time = `${String(start.getHours()).padStart(2, '0')}:${String(start.getMinutes()).padStart(2, '0')}`;
+    return day < o.due || (day === o.due && (!o.arrive_by || time <= o.arrive_by));
+  }
+  const cameBack = (state, id) => state.orders.some((o) => o.follow_up_of === id)
+    || state.audit.some((a) => a.work_order_id === id && a.field === 'delay_reason' && a.new_value === MORE_WORK);
+
+  // Work is shared by estimated hours. Heavy means at least 25% and 2 hours over the team average.
+  // Speed is left out on purpose, so finishing on time does not earn someone more jobs.
+  function workload(state) {
+    const hours = new Map(state.technicians.map((t) => [t, state.orders.filter((o) => o.assigned_to === t && isOpen(o)).reduce((n, o) => n + estimateHours(o), 0)]));
+    const average = hours.size ? [...hours.values()].reduce((a, b) => a + b, 0) / hours.size : 0;
+    const balance = (t) => { const h = hours.get(t) || 0; return h >= average * 1.25 && h - average >= 2 ? 'Heavy' : average - h >= 2 && h <= average * 0.75 ? 'Light' : 'Balanced'; };
+    return { hours, average, balance };
+  }
+  function performance(state, name) {
+    const mine = state.orders.filter((o) => o.assigned_to === name), done = mine.filter((o) => o.status === 'Completed');
+    const rate = (list, good) => ({ good: list.filter(good).length, of: list.length });
+    const load = workload(state);
+    return {
+      name, completed: done.length,
+      onTime: rate(mine.filter((o) => arrivedOnTime(state, o) !== null), (o) => arrivedOnTime(state, o)),
+      firstVisit: rate(done, (o) => !cameBack(state, o.id)),
+      inTime: rate(done.filter((o) => jobTimes(state, o).hours !== null), (o) => jobTimes(state, o).hours <= estimateHours(o)),
+      openJobs: mine.filter(isOpen).length, openHours: load.hours.get(name) || 0, balance: load.balance(name),
+    };
+  }
+
+  // The same customer in the same town with another order in the 30 days before this one.
+  const earlierOrders = (state, o) => state.orders.filter((x) => x.id !== o.id && x.status !== 'Cancelled' && key(x.customer) === key(o.customer) && key(x.town) === key(o.town)
+    && (x.created < o.created || (x.created === o.created && x.id < o.id)) && daysBetween(x.created, o.created) <= 30).map((x) => x.id);
+  const isRepeat = (state, o) => isOpen(o) && ((o.calls || 1) > 1 || earlierOrders(state, o).length > 0);
+
   // Why an open order may need a new date or a different technician.
-  function rescheduleReasons(o, state, today) {
+  function rescheduleReasons(o, state, today, now = new Date()) {
     if (!isOpen(o)) return [];
     const why = [], tech = o.assigned_to;
+    const started = o.status === 'In Progress' ? jobTimes(state, o).start : null;
+    if (started && localDate(started) === localDate(now) && (now - started) / 3600000 > estimateHours(o)) why.push(`Over the ${estimateHours(o)} hours allowed`);
     if (o.delay_reason) why.push(o.delay_reason);
     if (o.status === 'In Progress' && o.due < today && !o.delay_reason) why.push('Still in progress after its due date');
     if (!tech) return why;
@@ -294,15 +358,16 @@
     if (mine[0]) return { town: mine[0].town, from: 'next job ' + mine[0].id };
     return { town: techInfo(state, name).town, from: 'home town' };
   }
-  // Right team first, then free before busy, then away from overtime, then nearest. Anyone out is left off.
+  // Right team first, then anyone without a heavy workload, then free before busy, then away from overtime, then nearest. Anyone out is left off.
   function recommend(state, o, today) {
+    const load = workload(state);
     return state.technicians.filter((t) => t !== o.assigned_to && !isOut(state, t, today) && !awayFor(state, t, o.due, today)).map((name) => {
       const others = state.orders.filter((x) => x.assigned_to === name && isOpen(x) && x.id !== o.id);
       const place = techLocation(state, name, o.id);
       const team = techInfo(state, name).team || '';
       const ot = overtime(state, name, today);
-      return { name, team, hours: ot.hours, overtime: ot.status, match: !team || team === o.team, busy: others.some((x) => x.status === 'In Progress'), open: others.length, ...place, miles: place.town ? milesBetween(place.town, o.town) : null };
-    }).sort((a, b) => b.match - a.match || a.busy - b.busy || !!a.overtime - !!b.overtime || (a.miles ?? 1e9) - (b.miles ?? 1e9) || a.open - b.open || a.name.localeCompare(b.name));
+      return { name, team, hours: ot.hours, overtime: ot.status, balance: load.balance(name), loadHours: load.hours.get(name), match: !team || team === o.team, busy: others.some((x) => x.status === 'In Progress'), open: others.length, ...place, miles: place.town ? milesBetween(place.town, o.town) : null };
+    }).sort((a, b) => b.match - a.match || (a.balance === 'Heavy') - (b.balance === 'Heavy') || a.busy - b.busy || !!a.overtime - !!b.overtime || (a.miles ?? 1e9) - (b.miles ?? 1e9) || a.open - b.open || a.name.localeCompare(b.name));
   }
 
   // ---------- who can do what ----------
@@ -332,7 +397,7 @@
     const check = validate(input, state, 'New');
     if (!check.ok) return { errors: check.errors };
     const next = structuredClone(state);
-    const order = { id: nextId(next), ...check.value, status: 'New', completed_on: '', delay_reason: '', counts_confirmed: true };
+    const order = { id: nextId(next), ...check.value, status: 'New', completed_on: '', delay_reason: '', counts_confirmed: true, calls: 1 };
     next.orders.push(order);
     const at = now.toISOString();
     audit(next, order.id, 'new_order', '', order.id, actorName(user), at);
@@ -377,6 +442,10 @@
     if (reason && !DELAYS.includes(reason)) throw new Error('Choose a reason from the list');
     return setField(state, id, 'delay_reason', reason, user, now);
   }
+  function logCall(state, id, user, now = new Date()) {
+    if (!isDispatcher(user)) throw new Error('Only a dispatcher can log a call');
+    return setField(state, id, 'calls', (find(state, id, user).calls || 1) + 1, user, now);
+  }
   function assign(state, id, name, user, now = new Date()) {
     if (!isDispatcher(user)) throw new Error('Only a dispatcher can assign technicians');
     if (!state.technicians.includes(name)) throw new Error('Choose a technician from the list');
@@ -404,7 +473,7 @@
     const at = now.toISOString(), today = localDate(now), who = actorName(user);
     const follow = {
       ...order, id: nextId(next), issue: ('Follow-up: ' + order.issue).slice(0, 200), status: 'New', created: today, due: addDays(today, 7),
-      completed_on: '', delay_reason: '', follow_up_of: id,
+      completed_on: '', delay_reason: '', follow_up_of: id, arrive_by: '', est_hours: '', calls: 1,
     };
     next.orders.push(follow);
     audit(next, id, 'follow_up', '', follow.id, who, at);
@@ -477,6 +546,10 @@
   // Business trouble is covered seven days a week, so on Saturday and Sunday it cannot wait for Monday.
   const isWeekend = (today) => [0, 6].includes(new Date(today + 'T00:00:00Z').getUTCDay());
   const respondToday = (o, today) => isWeekend(today) && isOpen(o) && (o.team === 'Business' || o.businesses_affected > 0) && o.service !== 'No outage';
+  // Hospitals with trouble always go first, whatever the points say. So do schools while school is in
+  // session (August 10 to May 31 here; each district sets its own dates). In summer they count as enterprise.
+  const inSchoolYear = (today) => today.slice(5) >= '08-10' || today.slice(5) <= '05-31';
+  const isCritical = (o, today) => isOpen(o) && o.service !== 'No outage' && (o.account === 'Hospital' || (o.account === 'School district' && inSchoolYear(today)));
   // One number per open order, with the reasons, so the order of work is a rule and not a guess.
   function score(o, state, today) {
     if (!isOpen(o)) return { total: 0, reasons: [] };
@@ -489,10 +562,12 @@
     add(o.businesses_affected * p.business * weight, plural(o.businesses_affected, 'business', 'businesses') + ' affected');
     if (o.account === 'MDU bulk agreement') add(p.mdu * weight, 'MDU bulk agreement');
     if (o.account === 'Top revenue account') add(p.revenue * weight, 'Top revenue account');
-    if (o.account === 'Enterprise SLA') add(p.enterprise * weight, 'Enterprise SLA');
+    if (o.account === 'Enterprise SLA' || CRITICAL.includes(o.account)) add(p.enterprise * weight, o.account);
     if (respondToday(o, today)) add(p.weekend, 'Weekend business coverage, respond today');
     add({ High: 5, Medium: 2 }[o.priority] || 0, `${o.priority} priority`);
     if (isPastDue(o, today)) { const d = daysBetween(o.due, today); add(Math.min(d, 10), `${plural(d, 'day', 'days')} late`); }
+    const extra = Math.max((o.calls || 1) - 1, 0) + earlierOrders(state, o).length;
+    if (extra) add(Math.min(extra, 4) * p.repeat, `Repeat problem, ${extra + 1} contacts`);
     if (timesMoved(state, o.id)) add(3, 'Already rescheduled');
     if (rescheduleReasons(o, state, today).length) add(2, 'May need rescheduling');
     return { total: Math.round(reasons.reduce((n, x) => n + x.points, 0) * 10) / 10, reasons };
@@ -521,6 +596,7 @@
       .filter((o) => !f.priority || (f.priority === 'Not set' ? !o.priority : o.priority === f.priority))
       .filter((o) => f.show !== 'late' || isPastDue(o, today))
       .filter((o) => f.show !== 'reschedule' || rescheduleReasons(o, state, today).length > 0)
+      .filter((o) => f.show !== 'repeat' || isRepeat(state, o))
       .filter((o) => f.show !== 'data' || warnings(o).length > 0)
       .filter((o) => {
         const hay = key([o.id, o.customer, o.town, o.issue, o.assigned_to].join(' '));
@@ -529,10 +605,10 @@
       .sort((a, b) => {
         const byDue = a.due.localeCompare(b.due);
         if (f.sort !== 'urgent') return (byDue || a.id.localeCompare(b.id)) * (f.sort === 'desc' ? -1 : 1);
-        return isOpen(b) - isOpen(a) || scores.get(b.id) - scores.get(a.id) || byDue || a.id.localeCompare(b.id);
+        return isOpen(b) - isOpen(a) || isCritical(b, today) - isCritical(a, today) || scores.get(b.id) - scores.get(a.id) || byDue || a.id.localeCompare(b.id);
       });
   }
-  function summary(orders, today, state = { orders }) {
+  function summary(orders, today, state = { orders, audit: [] }) {
     const byStatus = Object.fromEntries(STATUSES.map((s) => [s, orders.filter((o) => o.status === s).length]));
     const spans = [];
     let estimated = 0, excluded = 0;
@@ -546,6 +622,7 @@
       total: orders.length, byStatus, estimated, excluded,
       pastDue: orders.filter((o) => isPastDue(o, today)).length,
       reschedule: orders.filter((o) => rescheduleReasons(o, state, today).length > 0).length,
+      repeat: orders.filter((o) => isRepeat(state, o)).length,
       flagged: orders.filter((o) => warnings(o).length > 0).length,
       avgDaysOpen: spans.length ? spans.reduce((a, b) => a + b, 0) / spans.length : null,
     };
@@ -555,7 +632,7 @@
     STATUSES, PRIORITIES, FIELDS, emptyState, parseDate, localDate, normalizeStatus, normalizePriority, parseCsv, toCsv,
     importCsv, warnings, isPastDue, validate, canSee, allowedStatuses, createOrder, updateOrder, changeStatus,
     addTechnician, filterOrders, summary, DELAYS, TOWNS, isOpen, daysBetween, techInfo, isOut, rescheduleReasons, recommend,
-    TEAMS, ACCOUNTS, SERVICES, POINTS, pointsFor, score, respondToday, breakingPoint, setPoints, guessTeam, guessService, guessCounts, jobsToCover, timesMoved, awayUntil, overtime, setDelay, assign, addNote, needsMoreWork, mbsUpdates, setTechnician,
+    TEAMS, ACCOUNTS, SERVICES, POINTS, pointsFor, score, isCritical, guessAccount, respondToday, breakingPoint, setPoints, guessTeam, guessService, guessCounts, estimateHours, jobTimes, arrivedOnTime, workload, performance, earlierOrders, isRepeat, logCall, jobsToCover, timesMoved, awayUntil, overtime, setDelay, assign, addNote, needsMoreWork, mbsUpdates, setTechnician,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Logic = api;

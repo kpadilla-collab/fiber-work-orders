@@ -5,7 +5,7 @@
   const KEY = 'fiber-work-orders-v1';
   const $ = (id) => document.getElementById(id);
   const LABELS = {
-    team: 'Team', account: 'Account type', service: 'Service', homes_affected: 'Homes affected', businesses_affected: 'Businesses affected',     technician_out: 'Technician time off', note: 'Note', delay_reason: 'Delay', follow_up: 'Follow-up opened', follow_up_of: 'Follow-up of',
+    team: 'Team', account: 'Account type', service: 'Service', homes_affected: 'Homes affected', businesses_affected: 'Businesses affected',     arrive_by: 'Arrive by', est_hours: 'Hours allowed', calls: 'Customer calls', technician_out: 'Technician time off', note: 'Note', delay_reason: 'Delay', follow_up: 'Follow-up opened', follow_up_of: 'Follow-up of',
     new_order: 'New work order', imported: 'Imported', status: 'Status', customer: 'Customer', town: 'Town', issue: 'Issue', priority: 'Priority', assigned_to: 'Technician', created: 'Created', due: 'Due' };
 
   let state = L.emptyState();
@@ -27,11 +27,13 @@
   const showDate = (d) => new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
   const lateBy = (o, today) => { const n = L.daysBetween(o.due, today); return `${n} day${n === 1 ? '' : 's'} late`; };
   const teamTag = (team) => el('span', { className: 'team ' + team.toLowerCase(), textContent: team });
-  const slaTag = (o) => (!L.isOpen(o) ? null : o.account !== L.ACCOUNTS[0] ? el('span', { className: 'sla', textContent: o.account }) : o.team === 'Business' ? el('span', { className: 'sla', textContent: 'SLA: expedite' }) : null);
+  const slaTag = (o) => (!L.isOpen(o) ? null : L.isCritical(o, L.localDate()) ? el('span', { className: 'impact', textContent: `Critical: ${o.account}` }) : o.account !== L.ACCOUNTS[0] ? el('span', { className: 'sla', textContent: o.account }) : o.team === 'Business' ? el('span', { className: 'sla', textContent: 'SLA: expedite' }) : null);
   const weekendTag = (o) => (L.respondToday(o, L.localDate()) ? el('span', { className: 'impact', textContent: 'Respond today' }) : null);
   const affected = (o) => o.homes_affected + o.businesses_affected;
   const impactTag = (o) => (L.isOpen(o) && affected(o) > 1 ? el('span', { className: 'impact', textContent: `${affected(o)} customers ${o.service === 'Service down' ? 'down' : 'affected'}` }) : null);
   const why = (s) => s.reasons.map((x) => `${x.text} +${x.points}`).join(', ');
+  const repeatTag = (o) => { if (!L.isRepeat(state, o)) return null; const n = (o.calls || 1) + L.earlierOrders(state, o).length; return el('span', { className: 'impact', textContent: `Repeat problem: ${n} contacts` }); };
+  const hoursText = (n) => `${Math.round(n * 10) / 10} hour${n === 1 ? '' : 's'}`;
   const movedTag = (o) => { const n = L.isOpen(o) ? L.timesMoved(state, o.id) : 0; return n ? el('span', { className: 'moved', textContent: n === 1 ? 'Rescheduled once' : `Rescheduled ${n} times` }) : null; };
   const pill = (status) => el('span', { className: 'pill ' + status.toLowerCase().replace(' ', '-'), textContent: status });
   function say(text) { $('message').textContent = text; $('message').hidden = !text; }
@@ -81,7 +83,7 @@
     if (user.role === 'technician') return renderTechnician(today);
     if (user.role === 'admin') return renderAdmin(today);
     fillSelect($('f-team'), [['', 'All'], ...L.TEAMS.map((t) => [t, t])], $('f-team').value);
-    fillSelect($('f-show'), [['', 'Everything'], ['late', 'Past due'], ['reschedule', 'May need rescheduling'], ['data', 'Data to fix']], $('f-show').value);
+    fillSelect($('f-show'), [['', 'Everything'], ['late', 'Past due'], ['reschedule', 'May need rescheduling'], ['repeat', 'Repeat problems'], ['data', 'Data to fix']], $('f-show').value);
     fillSelect($('sort'), [['urgent', 'Most urgent first'], ['asc', 'Due date, earliest first'], ['desc', 'Due date, latest first']], $('sort').value);
     fillSelect($('f-status'), [['', 'All'], ...L.STATUSES.map((s) => [s, s])], $('f-status').value);
     fillSelect($('f-priority'), [['', 'All'], ...[...L.PRIORITIES, 'Not set'].map((p) => [p, p])], $('f-priority').value);
@@ -104,6 +106,7 @@
       showTile(s.pastDue, 'Past due', 'late'),
       showTile(s.reschedule, 'May need rescheduling', 'reschedule'),
       ...L.STATUSES.map((name) => tile(s.byStatus[name], name, f.status === name, () => { $('f-status').value = f.status === name ? '' : name; })),
+      showTile(s.repeat, 'Repeat problems', 'repeat'),
       showTile(s.flagged, 'Data to fix', 'data'),
     );
     if (focusKind) $('summary').querySelector(`[data-kind="${focusKind}"]`).focus();
@@ -120,7 +123,7 @@
       const best = dispatcher && L.isOpen(o) && (!o.assigned_to || flags.length) ? L.recommend(state, o, today)[0] : null;
       return el('tr', { className: late ? 'late' : flags.length ? 'risk' : 'row', onclick: () => openOrder(o.id) }, // the ID button's click reaches this too
         cell('ID', el('button', { type: 'button', textContent: o.id })), cell('Status', pill(o.status)),
-        cell('Customer', el('div', {}, o.customer, el('div', {}, teamTag(o.team), slaTag(o), weekendTag(o), movedTag(o)))), cell('Town', o.town),
+        cell('Customer', el('div', {}, o.customer, el('div', {}, teamTag(o.team), slaTag(o), weekendTag(o), repeatTag(o), movedTag(o)))), cell('Town', o.town),
         cell('Issue', el('div', {}, impactTag(o), impactTag(o) ? el('br') : null, o.issue, ...flags.map((w) => el('div', { className: 'resched', textContent: 'May need rescheduling: ' + w })),
           ...L.warnings(o).map((w) => el('div', { className: 'warn', textContent: 'Data to fix: ' + w })))),
         cell('Priority', el('div', {}, el('span', { className: o.priority === 'High' ? 'high' : '', textContent: o.priority || 'Not set' }), L.isOpen(o) ? el('div', { className: 'score', title: why(L.score(o, state, today)), textContent: `Score ${L.score(o, state, today).total}` }) : null)),
@@ -142,7 +145,7 @@
     if (!o) return null;
     const s = L.score(o, state, today);
     return el('section', { className: 'next' }, el('div', {}, el('h2', { textContent: `Work next: ${o.id}, ${o.issue}` }),
-      el('p', {}, `${o.customer}, ${o.town}. ${o.assigned_to || 'Unassigned'}. `, el('strong', { textContent: `Score ${s.total}` }), `: ${why(s)}`)),
+      el('p', {}, `${o.customer}, ${o.town}. ${o.assigned_to || 'Unassigned'}. `, L.isCritical(o, today) ? el('strong', { textContent: 'Critical account, always first. ' }) : '', el('strong', { textContent: `Score ${s.total}` }), `: ${why(s)}`)),
       el('button', { type: 'button', className: 'primary', textContent: 'Open', onclick: () => openOrder(o.id) }));
   }
 
@@ -187,7 +190,7 @@
     const step = L.allowedStatuses(o, user)[0];
     const buttons = [];
     if (step === 'Completed') buttons.push(button('Mark complete', () => confirmStatus(o.id, step), 'primary'));
-    else if (step) buttons.push(button(step === 'In Progress' ? 'Start job' : 'Schedule', () => quick(() => L.changeStatus(state, o.id, step, user), `${o.id} is now ${step}.`), 'primary'));
+    else if (step) buttons.push(button(step === 'In Progress' ? 'Arrived, start job' : 'Schedule', () => quick(() => L.changeStatus(state, o.id, step, user), `${o.id} is now ${step}.`), 'primary'));
     if (o.status === 'In Progress' || o.status === 'Scheduled') {
       buttons.push(o.delay_reason
         ? button('Back on track', () => quick(() => L.setDelay(state, o.id, '', user), `${o.id} is back on track.`))
@@ -195,9 +198,10 @@
     }
     buttons.push(button(o.status === 'In Progress' || o.status === 'Completed' ? 'Notes or more work' : 'Notes', () => { openOrder(o.id); $('note').focus(); }));
     return el('article', { className: `card ${o.team.toLowerCase()}${late ? ' late' : ''}` },
-      el('div', { className: 'card-top' }, teamTag(o.team), slaTag(o), weekendTag(o), movedTag(o), pill(o.status), late ? el('span', { className: 'late-tag', textContent: lateBy(o, today) }) : null),
+      el('div', { className: 'card-top' }, teamTag(o.team), slaTag(o), weekendTag(o), repeatTag(o), movedTag(o), pill(o.status), late ? el('span', { className: 'late-tag', textContent: lateBy(o, today) }) : null),
       impactTag(o), el('h3', { textContent: o.issue }), el('p', {}, el('strong', { textContent: o.customer }), `, ${o.town}`),
       el('p', { className: 'muted', textContent: `${o.id} · Due ${showDate(o.due)} · Priority: ${o.priority || 'Not set'}${L.isOpen(o) ? ` · Score ${L.score(o, state, today).total}` : ''}` }),
+      L.isOpen(o) ? el('p', { textContent: `${o.arrive_by ? `Arrive by ${o.arrive_by}. ` : ''}Allow ${hoursText(L.estimateHours(o))}.` }) : null,
       ...flags.map((x) => el('p', { className: 'resched', textContent: x })), el('div', { className: 'actions' }, ...buttons));
   }
   function quick(change, text) {
@@ -217,11 +221,20 @@
     const form = el('form', { className: 'bar' }, el('label', {}, 'New technician', input), el('button', { type: 'submit', className: 'primary', textContent: 'Add technician' }));
     form.addEventListener('submit', (event) => { event.preventDefault(); quick(() => L.addTechnician(state, input.value, user), `${input.value.trim()} added.`); });
     const p = L.pointsFor(state);
-    const weights = [['home', 'Each home'], ['business', 'Each business'], ['mdu', 'MDU bulk agreement, extra'], ['revenue', 'Top revenue account, extra'], ['enterprise', 'Enterprise SLA, extra'], ['weekend', 'Business trouble on a weekend, extra']];
+    const weights = [['home', 'Each home'], ['business', 'Each business'], ['mdu', 'MDU bulk agreement, extra'], ['revenue', 'Top revenue account, extra'], ['enterprise', 'Enterprise SLA, extra'], ['weekend', 'Business trouble on a weekend, extra'], ['repeat', 'Each repeat contact']];
     const rules = el('article', { className: 'card rules' }, el('p', {}, el('strong', { textContent: `Breaking point: ${L.breakingPoint(state) ?? 'none'} homes down equal one enterprise SLA customer down.` })),
-      el('p', { className: 'muted', textContent: 'These are starting values to agree with operations. The highest score is worked first. Priority, days late and rescheduling add a few points.' }),
+      el('p', { className: 'muted', textContent: 'These are starting values to agree with operations. Hospitals with trouble always come first, and so do school districts during the school year. After them, the highest score is worked first. Priority, days late and rescheduling add a few points.' }),
       el('div', { className: 'bar' }, ...weights.map(([k, label]) => { const input = el('input', { type: 'number', min: 0, max: 1000, value: p[k], onchange: () => quick(() => L.setPoints(state, { [k]: input.value }, user), 'Points updated. The work order list is re-sorted.') }); return el('label', {}, label, input); })));
-    $('admin-page').replaceChildren(el('h2', { textContent: 'Teams' }), el('div', { className: 'cards' }, ...L.TEAMS.map(teamCard)), el('h2', { textContent: 'What gets worked first' }), rules,
+    const rate = (x) => (x.of ? `${Math.round((x.good / x.of) * 100)}% (${x.good} of ${x.of})` : 'No data yet');
+    const cols = ['Technician', 'Arrived on time', 'Done in one visit', 'Within time allowed', 'Open jobs', 'Hours of open work', 'Workload'];
+    const dash = el('div', { className: 'table' }, el('table', {}, el('thead', {}, el('tr', {}, ...cols.map((c) => el('th', { textContent: c })))),
+      el('tbody', { className: 'cardrows' }, ...state.technicians.map((t) => {
+        const f = L.performance(state, t);
+        const values = [el('strong', { textContent: t }), rate(f.onTime), rate(f.firstVisit), rate(f.inTime), String(f.openJobs), hoursText(f.openHours), el('span', { className: f.balance === 'Heavy' ? 'moved' : '', textContent: f.balance === 'Heavy' ? 'Heavy, share some' : f.balance })];
+        return el('tr', {}, ...values.map((v, i) => { const td = el('td', {}, v); td.dataset.label = cols[i]; return td; }));
+      }))));
+    const about = el('p', { className: 'muted', textContent: 'Arrival is when the technician taps Arrived, and the finish is when they mark the job complete. Jobs finished before this app have no times. Use these numbers to start a conversation, since parts, access and weather also affect them.' });
+    $('admin-page').replaceChildren(el('h2', { textContent: 'Technician performance and workload' }), dash, about,el('h2', { textContent: 'Teams' }), el('div', { className: 'cards' }, ...L.TEAMS.map(teamCard)), el('h2', { textContent: 'What gets worked first' }), rules,
       el('h2', { textContent: 'Technicians' }), el('p', { className: 'muted', textContent: 'Time off and hours are entered by hand for now. A payroll system such as Paylocity could keep them current later.' }), el('div', { className: 'cards' }, ...state.technicians.map((t) => techCard(t, today, quick))), form);
   }
   // Used by the admin page (everything) and the dispatcher's Call-ins box (availability only).
@@ -268,8 +281,9 @@
       const opts = name === 'account' ? L.ACCOUNTS.map((x) => [x, x]) : name === 'service' ? L.SERVICES.map((x) => [x, x]) : name === 'team' ? [['', 'Choose'], ...L.TEAMS.map((t) => [t, t])] : name === 'priority' ? [['', 'Choose'], ...L.PRIORITIES.map((p) => [p, p])] : [['', 'Unassigned'], ...state.technicians.map((t) => [t, t])];
       fillSelect(input, opts, value);
     } else {
-      input = el('input', { name, value, type: name === 'created' || name === 'due' ? 'date' : name.endsWith('_affected') ? 'number' : 'text', maxLength: 200 });
+      input = el('input', { name, value, type: name === 'created' || name === 'due' ? 'date' : name.endsWith('_affected') || name === 'est_hours' ? 'number' : name === 'arrive_by' ? 'time' : 'text', maxLength: 200 });
       if (input.type === 'number') input.min = 0;
+      if (name === 'est_hours') { input.step = 0.5; input.placeholder = 'Standard'; }
     }
     input.disabled = user.role !== 'dispatcher';
     return el('label', {}, LABELS[name], input, el('span', { className: 'error', id: 'err-' + name }));
@@ -300,6 +314,12 @@
       if (L.isOpen(o)) { const sc = L.score(o, state, today); $('order-warnings').append(el('p', {}, el('strong', { textContent: `Score ${sc.total}` }), `: ${why(sc)}`)); }
       if (L.isOpen(o)) showDelay(o);
       if (L.isOpen(o) && user.role === 'dispatcher') showSuggestions(o, today);
+      if (L.isOpen(o)) {
+        $('order-warnings').append(el('p', { textContent: `Time allowed: ${hoursText(L.estimateHours(o))}${o.est_hours ? '' : ' (standard for this kind of job)'}.` }));
+        const earlier = L.earlierOrders(state, o);
+        if (L.isRepeat(state, o)) $('order-warnings').append(el('p', {}, repeatTag(o), earlier.length ? ` Earlier: ${earlier.join(', ')}` : ''));
+        if (user.role === 'dispatcher') $('status-area').append(el('div', { className: 'status-row' }, el('button', { type: 'button', textContent: 'Customer called again', onclick: () => act(() => L.logCall(state, id, user)) }), el('span', { className: 'muted', textContent: `${o.calls || 1} call${(o.calls || 1) === 1 ? '' : 's'} so far` })));
+      }
       showNotes(o);
       const entries = state.audit.filter((a) => a.work_order_id === id).reverse();
       const table = el('table', {},
@@ -357,12 +377,12 @@
   }
   function showSuggestions(o, today) {
     const list = L.recommend(state, o, today);
-    $('suggest-area').append(el('h3', { textContent: 'Recommended technicians, nearest available first' }));
+    $('suggest-area').append(el('h3', { textContent: 'Recommended technicians: fair workload first, then nearest available' }));
     if (!list.length) { $('suggest-area').append(el('p', { className: 'muted', textContent: 'No other technician is available today.' })); return; }
     $('suggest-area').append(el('ul', { className: 'suggest' }, ...list.map((r) => {
       const distance = r.miles == null ? 'Distance unknown' : r.miles === 0 ? `In ${o.town}` : `About ${r.miles} miles away`;
       const where = r.town ? `${distance} (${r.town}, ${r.from})` : distance;
-      return el('li', {}, el('div', {}, el('strong', { textContent: r.name }), ` ${r.match ? '' : `${r.team} team. `}${r.busy ? 'On a job now' : 'Available'}. ${where}. ${r.open} open order${r.open === 1 ? '' : 's'}.${r.overtime ? ` ${r.overtime} (${r.hours} hours).` : ''}`),
+      return el('li', {}, el('div', {}, el('strong', { textContent: r.name }), ` ${r.match ? '' : `${r.team} team. `}${r.busy ? 'On a job now' : 'Available'}. ${where}. ${r.open} open order${r.open === 1 ? '' : 's'}.${r.overtime ? ` ${r.overtime} (${r.hours} hours).` : ''} ${hoursText(r.loadHours)} of work${r.balance === 'Heavy' ? ', already more than others' : ''}.`),
         el('button', { type: 'button', textContent: 'Assign', ariaLabel: 'Assign ' + r.name, onclick: () => act(() => L.assign(state, o.id, r.name, user)) }));
     })));
   }

@@ -27,14 +27,16 @@ Rows with no usable ID, status or dates are rejected with a reason.
 
 - Status moves one step at a time. Any status can be cancelled, and Cancelled is final.
 - The old export has no completion date, so average days open uses the due date and says so.
-- **Order of work is a points score.** Each home affected is 1, each business 10, plus 20 for an MDU bulk agreement, 30 for a top revenue account and 40 for an enterprise SLA. Slow service counts less than an outage. So 50 homes down equal one enterprise customer down. An admin can change the points. They are my starting values, not company policy.
+- **Hospitals with trouble always come first**, and so do school districts from August 10 to May 31.
+- **After that, order of work is a points score.** Each home affected is 1, each business 10, plus 20 for an MDU bulk agreement, 30 for a top revenue account and 40 for an enterprise SLA. Slow service counts less than an outage. So 50 homes down equal one enterprise customer down. An admin can change the points. They are my starting values, not company policy.
 - Business trouble is covered seven days a week. On weekends it gains 20 points and is marked "Respond today".
 - More work on a finished order opens a linked follow-up, so status never moves backwards.
-- "Nearest" technician is a straight line between towns. Near overtime is 35 hours a week.
+- Arrival is when the technician taps Arrived, and finish is when they mark the job complete. Time allowed is a standard per job type, half again as long for business, and a dispatcher can change it.
+- Technicians are recommended by team, then fair workload, availability, overtime and distance (a straight line between towns). Speed is never counted, so quick workers are not loaded up.
 
 ## What works and what does not
 
-Works: everything required, both optional items, plus the score, notes, teams, time off, rescheduling flags and technician recommendations.
+Works: everything required, both optional items, plus the score, a performance dashboard, repeat-caller flags, notes, teams, time off, rescheduling flags and technician recommendations.
 
 Does not:
 - **Data stays in one browser.** Users do not share it. I chose this so the app runs with no setup.
@@ -51,4 +53,4 @@ I gave Claude the brief, then directed changes after seeing each version. Claude
 2. Make the audit log impossible to edit.
 3. Confirm the date format, teams and completion dates with the vendor, and fix flagged orders.
 4. Add backups and handle two people editing one order.
-5. Agree the points with operations. Then connect MBS (customer counts, revenue), Paylocity (time off, hours) and Zoho Desk (escalations to engineering or phone teams) through the server.
+5. Agree the points with operations. Then connect MBS (customer counts, revenue, discovery notes), Paylocity (time off, hours) and Zoho Desk (escalations to engineering or phone teams) through the server.
