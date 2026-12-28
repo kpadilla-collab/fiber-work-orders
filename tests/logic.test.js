@@ -365,3 +365,18 @@ test('hospitals always go first, schools during the school year', () => {
   assert.equal(L.guessAccount('Example USD 999'), 'School district');
   assert.equal(L.guessAccount('Maple Dental'), 'Standard');
 });
+
+test('sent back to dispatch: flagged until a dispatcher sets a new date', () => {
+  let { state } = sample();
+  assert.throws(() => L.sendBack(state, 'WO-1006', '   ', nguyen), /Write a note/);
+  assert.throws(() => L.setDelay(state, 'WO-1006', L.SENT_BACK, nguyen), /needs a note/);
+  state = L.sendBack(state, 'WO-1006', 'Needs a second router', nguyen).state;
+  assert.ok(state.audit.some((a) => a.field === 'note' && a.new_value === 'Needs a second router'));
+  assert.equal(get(state, 'WO-1006').status, 'In Progress'); // status never moves backwards
+  assert.ok(L.rescheduleReasons(get(state, 'WO-1006'), state, TODAY).includes(L.SENT_BACK));
+  const same = L.updateOrder(state, 'WO-1006', { ...get(state, 'WO-1006'), priority: 'High' }, boss).state;
+  assert.equal(get(same, 'WO-1006').delay_reason, L.SENT_BACK);
+  state = L.updateOrder(state, 'WO-1006', { ...get(state, 'WO-1006'), due: '2026-12-29' }, boss).state;
+  assert.equal(get(state, 'WO-1006').delay_reason, '');
+  assert.equal(state.audit.at(-1).old_value, L.SENT_BACK);
+});
