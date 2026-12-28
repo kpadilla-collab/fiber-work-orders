@@ -219,3 +219,54 @@ test('orders that affect more customers go first, even when others are late', ()
   assert.deepEqual(ids.slice(0, 2), [made.id, 'WO-1001']);
   assert.equal(ids[ids.length - 1], 'WO-1009'); // closed orders stay last whatever they affected
 });
+
+test('call-ins: own only, logged on affected orders, jobs to cover in order', () => {
+  let { state } = sample();
+  assert.throws(() => L.setTechnician(state, 'D. Ortiz', { out_until: TODAY }, nguyen, TODAY), /for yourself/);
+  assert.throws(() => L.setTechnician(state, 'T. Nguyen', { team: 'Business' }, nguyen, TODAY), /Only an admin/);
+  assert.deepEqual(L.jobsToCover(state, 'T. Nguyen', TODAY), []);
+  state = L.setTechnician(state, 'T. Nguyen', { out_until: TODAY }, nguyen, TODAY).state;
+  assert.deepEqual(L.jobsToCover(state, 'T. Nguyen', TODAY).map((o) => o.id), ['WO-1001', 'WO-1006', 'WO-1003']);
+  assert.deepEqual(state.audit.filter((a) => a.field === 'technician_out').map((a) => a.work_order_id), ['WO-1001', 'WO-1003', 'WO-1006']);
+  assert.equal(L.mbsUpdates(state).length, 0);
+  state = L.assign(state, 'WO-1001', 'D. Ortiz', boss).state;
+  assert.equal(L.jobsToCover(state, 'T. Nguyen', TODAY).length, 2);
+});
+
+test('a job already rescheduled goes ahead of similar jobs', () => {
+  let { state } = sample();
+  assert.equal(L.timesMoved(state, 'WO-1006'), 0); // fixing the date format on import is not a reschedule
+  state = L.updateOrder(state, 'WO-1003', { ...get(state, 'WO-1003'), due: '2026-11-20' }, boss).state;
+  assert.equal(L.timesMoved(state, 'WO-1003'), 1);
+  const ids = L.filterOrders(state, { sort: 'urgent' }, boss, TODAY).map((o) => o.id);
+  assert.deepEqual(ids.slice(0, 5), ['WO-1001', 'WO-1005', 'WO-1002', 'WO-1003', 'WO-1010']);
+});
+
+test('vacation flags jobs due while away and keeps that person off the recommendations', () => {
+  let { state } = sample();
+  const made = L.createOrder(state, { ...good, due: '2027-01-06' }, boss);
+  state = L.assign(made.state, made.id, 'D. Ortiz', boss).state;
+  assert.throws(() => L.setTechnician(state, 'D. Ortiz', { vacation_from: '2027-01-04', vacation_until: '2027-01-08' }, boss, TODAY), /Only an admin/);
+  assert.throws(() => L.setTechnician(state, 'D. Ortiz', { vacation_from: '2027-01-04', vacation_until: '' }, admin, TODAY), /both/);
+  assert.throws(() => L.setTechnician(state, 'D. Ortiz', { vacation_from: '2027-01-08', vacation_until: '2027-01-04' }, admin, TODAY), /before it starts/);
+  state = L.setTechnician(state, 'D. Ortiz', { vacation_from: '2027-01-04', vacation_until: '2027-01-08' }, admin, TODAY).state;
+  assert.equal(L.isOut(state, 'D. Ortiz', TODAY), false);
+  assert.equal(L.isOut(state, 'D. Ortiz', '2027-01-04'), true);
+  assert.deepEqual(L.jobsToCover(state, 'D. Ortiz', TODAY).map((o) => o.id), [made.id]);
+  state = L.assign(state, made.id, 'T. Nguyen', boss).state;
+  assert.deepEqual(L.recommend(state, get(state, made.id), TODAY), []);
+  assert.equal(L.recommend(state, get(state, 'WO-1001'), TODAY)[0].name, 'D. Ortiz'); // still fine for today's work
+});
+
+test('overtime: marked at 35 and 40 hours, this week only, recommended after others', () => {
+  let { state } = sample();
+  const hours = (n, h) => { state = L.setTechnician(state, n, { hours: h }, admin, TODAY).state; };
+  state = L.addTechnician(state, 'A. Far', admin).state;
+  hours('D. Ortiz', 34.5); assert.equal(L.overtime(state, 'D. Ortiz', TODAY).status, '');
+  assert.equal(L.recommend(state, get(state, 'WO-1002'), TODAY)[0].name, 'D. Ortiz');
+  hours('D. Ortiz', 35); assert.equal(L.overtime(state, 'D. Ortiz', TODAY).status, 'Near overtime');
+  assert.equal(L.recommend(state, get(state, 'WO-1002'), TODAY)[0].name, 'A. Far');
+  hours('D. Ortiz', 40); assert.equal(L.overtime(state, 'D. Ortiz', TODAY).status, 'In overtime');
+  assert.equal(L.overtime(state, 'D. Ortiz', '2027-01-03').hours, null); // a new week starts blank
+  assert.throws(() => hours('D. Ortiz', 200), /between/);
+});
