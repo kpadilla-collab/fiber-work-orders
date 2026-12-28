@@ -4,12 +4,14 @@
   const L = window.Logic;
   const KEY = 'fiber-work-orders-v1';
   const $ = (id) => document.getElementById(id);
-  const LABELS = { new_order: 'New work order', imported: 'Imported', status: 'Status', customer: 'Customer', town: 'Town', issue: 'Issue', priority: 'Priority', assigned_to: 'Technician', created: 'Created', due: 'Due' };
+  const LABELS = {
+    team: 'Team', impact: 'Who is affected',     note: 'Note', delay_reason: 'Delay', follow_up: 'Follow-up opened', follow_up_of: 'Follow-up of',
+    new_order: 'New work order', imported: 'Imported', status: 'Status', customer: 'Customer', town: 'Town', issue: 'Issue', priority: 'Priority', assigned_to: 'Technician', created: 'Created', due: 'Due' };
 
   let state = L.emptyState();
   let report = null;
   let user = { role: 'dispatcher', name: '' };
-  let sort = 'asc';
+  let techTeam = ''; // team filter in the technician view
   let openId = null; // work order in the dialog; null means a new one
 
   // Text always goes in as text, never as HTML, so imported data cannot run code.
@@ -23,6 +25,10 @@
     select.value = options.some(([v]) => v === value) ? value : options[0][0];
   }
   const showDate = (d) => new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  const lateBy = (o, today) => { const n = L.daysBetween(o.due, today); return `${n} day${n === 1 ? '' : 's'} late`; };
+  const teamTag = (team) => el('span', { className: 'team ' + team.toLowerCase(), textContent: team });
+  const slaTag = (o) => (L.isExpedited(o) ? el('span', { className: 'sla', textContent: 'SLA: expedite' }) : null);
+  const impactTag = (o) => (L.isOpen(o) && o.impact !== L.IMPACTS[0] ? el('span', { className: 'impact', textContent: o.impact }) : null);
   const pill = (status) => el('span', { className: 'pill ' + status.toLowerCase().replace(' ', '-'), textContent: status });
   function say(text) { $('message').textContent = text; $('message').hidden = !text; }
 
@@ -37,6 +43,8 @@
       const saved = JSON.parse(localStorage.getItem(KEY));
       if (!saved || !Array.isArray(saved.state.orders)) return false;
       ({ state, report } = saved);
+      state.techInfo = state.techInfo || {}; // saved by an earlier version
+      for (const o of state.orders) { o.team = o.team || L.guessTeam(o.customer); o.impact = o.impact || L.guessImpact(o.issue); }
       return true;
     } catch { return false; }
   }
@@ -56,21 +64,27 @@
 
   // ---------- list ----------
   const filters = () => ({
-    search: $('search').value, status: $('f-status').value, town: $('f-town').value,
-    priority: $('f-priority').value, pastDue: $('f-past').checked, flagged: $('f-flagged').checked, sort,
+    search: $('search').value, status: $('f-status').value, team: $('f-team').value, town: $('f-town').value,
+    priority: $('f-priority').value, show: $('f-show').value, sort: $('sort').value,
   });
 
   function render() {
     const today = L.localDate();
     const visible = state.orders.filter((o) => L.canSee(user, o));
-    fillSelect($('viewer'), [['', 'Dispatcher (all orders)'], ...state.technicians.map((t) => [t, 'Technician: ' + t])], user.name);
+    const dispatcher = user.role === 'dispatcher';
+    for (const role of ['technician', 'dispatcher', 'admin']) $('view-' + role).setAttribute('aria-pressed', String(user.role === role));
+    document.querySelectorAll('[data-roles]').forEach((n) => { n.hidden = !n.dataset.roles.split(' ').includes(user.role); });
+    if (user.role === 'technician') return renderTechnician(today);
+    if (user.role === 'admin') return renderAdmin(today);
+    fillSelect($('f-team'), [['', 'All'], ...L.TEAMS.map((t) => [t, t])], $('f-team').value);
+    fillSelect($('f-show'), [['', 'Everything'], ['late', 'Past due'], ['reschedule', 'May need rescheduling'], ['data', 'Data to fix']], $('f-show').value);
+    fillSelect($('sort'), [['urgent', 'Most urgent first'], ['asc', 'Due date, earliest first'], ['desc', 'Due date, latest first']], $('sort').value);
     fillSelect($('f-status'), [['', 'All'], ...L.STATUSES.map((s) => [s, s])], $('f-status').value);
     fillSelect($('f-priority'), [['', 'All'], ...[...L.PRIORITIES, 'Not set'].map((p) => [p, p])], $('f-priority').value);
     const towns = [...new Set(visible.map((o) => o.town))].sort();
     fillSelect($('f-town'), [['', 'All'], ...towns.map((t) => [t, t])], $('f-town').value);
-    document.querySelectorAll('.dispatcher').forEach((n) => { n.hidden = user.role !== 'dispatcher'; });
 
-    const s = L.summary(visible, today);
+    const s = L.summary(visible, today, state);
     // Each count is a button that turns the matching filter on or off.
     const tile = (value, label, active, toggle) => {
       const b = el('button', { type: 'button', onclick: () => { toggle(); render(); } }, el('b', { textContent: value }), label);
@@ -79,13 +93,14 @@
       return b;
     };
     const f = filters();
-    const flip = (id) => () => { $(id).checked = !$(id).checked; };
+    const showTile = (value, label, name) => tile(value, label, f.show === name, () => { $('f-show').value = f.show === name ? '' : name; });
     const focused = document.activeElement && document.activeElement.closest('#summary button');
     const focusKind = focused && focused.dataset.kind;
     $('summary').replaceChildren(
+      showTile(s.pastDue, 'Past due', 'late'),
+      showTile(s.reschedule, 'May need rescheduling', 'reschedule'),
       ...L.STATUSES.map((name) => tile(s.byStatus[name], name, f.status === name, () => { $('f-status').value = f.status === name ? '' : name; })),
-      tile(s.pastDue, 'Past due', f.pastDue, flip('f-past')),
-      tile(s.flagged, 'Needs a check', f.flagged, flip('f-flagged')),
+      showTile(s.flagged, 'Data to fix', 'data'),
     );
     if (focusKind) $('summary').querySelector(`[data-kind="${focusKind}"]`).focus();
     const notes = [s.estimated && `${s.estimated} estimated from the due date`, s.excluded && `${s.excluded} left out because of bad dates`].filter(Boolean).join(', ');
@@ -93,28 +108,107 @@
 
     const list = L.filterOrders(state, filters(), user, today);
     $('count').textContent = `${list.length} of ${visible.length} shown`;
-    $('sort').textContent = sort === 'asc' ? 'Due, earliest first' : 'Due, latest first';
-    $('due-head').setAttribute('aria-sort', sort === 'asc' ? 'ascending' : 'descending');
     $('rows').replaceChildren(...list.map((o) => {
       const late = L.isPastDue(o, today);
       const cell = (label, ...content) => { const td = el('td', {}, ...content); td.dataset.label = label; return td; };
-      return el('tr', { className: late ? 'late' : '', onclick: () => openOrder(o.id) }, // the ID button's click reaches this too
+      const why = L.rescheduleReasons(o, state, today);
+      const best = dispatcher && L.isOpen(o) && (!o.assigned_to || why.length) ? L.recommend(state, o, today)[0] : null;
+      return el('tr', { className: late ? 'late' : why.length ? 'risk' : 'row', onclick: () => openOrder(o.id) }, // the ID button's click reaches this too
         cell('ID', el('button', { type: 'button', textContent: o.id })), cell('Status', pill(o.status)),
-        cell('Customer', o.customer), cell('Town', o.town),
-        cell('Issue', el('div', {}, o.issue, ...L.warnings(o).map((w) => el('div', { className: 'warn', textContent: 'Check: ' + w })))),
+        cell('Customer', el('div', {}, o.customer, el('div', {}, teamTag(o.team), slaTag(o)))), cell('Town', o.town),
+        cell('Issue', el('div', {}, impactTag(o), impactTag(o) ? el('br') : null, o.issue, ...why.map((w) => el('div', { className: 'resched', textContent: 'May need rescheduling: ' + w })),
+          ...L.warnings(o).map((w) => el('div', { className: 'warn', textContent: 'Data to fix: ' + w })))),
         cell('Priority', el('span', { className: o.priority === 'High' ? 'high' : '', textContent: o.priority || 'Not set' })),
-        cell('Technician', o.assigned_to || 'Unassigned'), cell('Created', showDate(o.created)),
-        cell('Due', el('div', {}, showDate(o.due), late ? el('span', { className: 'late-tag', textContent: 'Past due' }) : null)));
+        cell('Technician', el('div', {}, o.assigned_to || 'Unassigned', best ? el('div', { className: 'muted', textContent: `Suggested: ${best.name}${best.busy ? ' (busy)' : ''}` }) : null)), cell('Created', showDate(o.created)),
+        cell('Due', el('div', {}, showDate(o.due), late ? el('span', { className: 'late-tag', textContent: lateBy(o, today) }) : null)));
     }));
     if (!list.length) $('rows').append(el('tr', {}, el('td', { colSpan: 9, textContent: 'No work orders match.' })));
+  }
+
+  // ---------- technician: phone-first cards, one tap for the usual actions ----------
+  function renderTechnician(today) {
+    if (!state.technicians.includes(user.name)) user.name = state.technicians[0] || '';
+    fillSelect($('viewer'), state.technicians.length ? state.technicians.map((t) => [t, t]) : [['', 'None yet']], user.name);
+    $('tech-team').replaceChildren(...[['', 'All'], ...L.TEAMS.map((t) => [t, t])].map(([v, text]) => {
+      const b = el('button', { type: 'button', textContent: text, onclick: () => { techTeam = v; render(); } });
+      b.setAttribute('aria-pressed', String(techTeam === v));
+      return b;
+    }));
+    const mine = L.filterOrders(state, { sort: 'urgent', team: techTeam }, user, today);
+    const group = (title, list, empty) => el('section', {}, el('h2', {}, `${title} `, el('span', { className: 'muted', textContent: list.length })),
+      list.length ? el('div', { className: 'cards' }, ...list.map((o) => card(o, today))) : el('p', { className: 'muted', textContent: empty }));
+    const done = mine.filter((o) => !L.isOpen(o));
+    $('cards').replaceChildren(
+      group('Working on now', mine.filter((o) => o.status === 'In Progress'), 'No job started.'),
+      group('Up next, most urgent first', mine.filter((o) => L.isOpen(o) && o.status !== 'In Progress'), 'Nothing waiting.'),
+      done.length ? el('details', {}, el('summary', { textContent: `Finished (${done.length})` }), el('div', { className: 'cards' }, ...done.map((o) => card(o, today)))) : '');
+  }
+  function card(o, today) {
+    const late = L.isPastDue(o, today), why = L.rescheduleReasons(o, state, today);
+    const button = (text, onclick, className = '') => el('button', { type: 'button', textContent: text, onclick, className });
+    const step = L.allowedStatuses(o, user)[0];
+    const buttons = [];
+    if (step === 'Completed') buttons.push(button('Mark complete', () => confirmStatus(o.id, step), 'primary'));
+    else if (step) buttons.push(button(step === 'In Progress' ? 'Start job' : 'Schedule', () => quick(() => L.changeStatus(state, o.id, step, user), `${o.id} is now ${step}.`), 'primary'));
+    if (o.status === 'In Progress' || o.status === 'Scheduled') {
+      buttons.push(o.delay_reason
+        ? button('Back on track', () => quick(() => L.setDelay(state, o.id, '', user), `${o.id} is back on track.`))
+        : button('Running behind', () => quick(() => L.setDelay(state, o.id, 'Running behind', user), `Dispatch can see ${o.id} is running behind.`)));
+    }
+    buttons.push(button(o.status === 'In Progress' || o.status === 'Completed' ? 'Notes or more work' : 'Notes', () => { openOrder(o.id); $('note').focus(); }));
+    return el('article', { className: `card ${o.team.toLowerCase()}${late ? ' late' : ''}` },
+      el('div', { className: 'card-top' }, teamTag(o.team), slaTag(o), pill(o.status), late ? el('span', { className: 'late-tag', textContent: lateBy(o, today) }) : null),
+      impactTag(o), el('h3', { textContent: o.issue }), el('p', {}, el('strong', { textContent: o.customer }), `, ${o.town}`),
+      el('p', { className: 'muted', textContent: `${o.id} · Due ${showDate(o.due)} · Priority: ${o.priority || 'Not set'}` }),
+      ...why.map((x) => el('p', { className: 'resched', textContent: x })), el('div', { className: 'actions' }, ...buttons));
+  }
+  function quick(change, text) {
+    try { if (save(change().state)) say(text); } catch (e) { say(e.message); }
+    render();
+  }
+
+  // ---------- admin: teams and people ----------
+  function renderAdmin(today) {
+    const teamCard = (team) => {
+      const orders = state.orders.filter((o) => o.team === team), sum = L.summary(orders, today, state);
+      const stat = (n, label) => el('div', {}, el('b', { textContent: n }), label);
+      return el('article', { className: 'card ' + team.toLowerCase() }, el('div', { className: 'card-top' }, teamTag(team)),
+        el('div', { className: 'stats' }, stat(orders.filter(L.isOpen).length, 'Open'), stat(sum.pastDue, 'Past due'), stat(sum.reschedule, 'May need rescheduling'), stat(sum.byStatus.Completed, 'Completed')));
+    };
+    const input = el('input', { type: 'text', maxLength: 100 });
+    const form = el('form', { className: 'bar' }, el('label', {}, 'New technician', input), el('button', { type: 'submit', className: 'primary', textContent: 'Add technician' }));
+    form.addEventListener('submit', (event) => { event.preventDefault(); quick(() => L.addTechnician(state, input.value, user), `${input.value.trim()} added.`); });
+    $('admin-page').replaceChildren(el('h2', { textContent: 'Teams' }), el('div', { className: 'cards' }, ...L.TEAMS.map(teamCard)),
+      el('h2', { textContent: 'Technicians' }), el('div', { className: 'cards' }, ...state.technicians.map((t) => techCard(t, today, quick))), form);
+  }
+  // Used by the admin page (everything) and the dispatcher's Call-ins box (availability only).
+  function techCard(t, today, run) {
+    const info = L.techInfo(state, t), out = L.isOut(state, t, today);
+    const open = state.orders.filter((o) => o.assigned_to === t && L.isOpen(o));
+    const store = (change) => run(() => L.setTechnician(state, t, change, user, today), `${t} updated.`);
+    const pick = (label, field, options) => {
+      const select = el('select', { onchange: () => store({ [field]: select.value }) });
+      fillSelect(select, options, info[field] || '');
+      return el('label', {}, label, select);
+    };
+    const until = el('input', { type: 'date', min: today, value: out ? info.out_until : '', onchange: () => until.value && store({ out_until: until.value }) });
+    const count = (team) => open.filter((o) => o.team === team).length;
+    return el('article', { className: 'card' },
+      el('div', { className: 'card-top' }, el('strong', { textContent: t }), el('span', { className: out ? 'late-tag' : 'ok', textContent: out ? 'Out through ' + showDate(info.out_until) : 'Available' })),
+      el('p', { textContent: `${open.length} open: ${count('Residential')} residential, ${count('Business')} business. ${open.filter((o) => L.isPastDue(o, today)).length} past due.` }),
+      el('div', { className: 'bar' },
+        user.role === 'admin' ? pick('Team', 'team', [['', 'Both teams'], ...L.TEAMS.map((x) => [x, x])]) : null,
+        user.role === 'admin' ? pick('Home town', 'town', [['', 'Not set'], ...Object.keys(L.TOWNS).map((n) => [n, n])]) : null,
+        el('label', {}, 'Out through', until),
+        el('button', { type: 'button', textContent: out ? 'Back to work' : 'Called in today', onclick: () => store({ out_until: out ? '' : today }) })));
   }
 
   // ---------- one work order ----------
   function field(name, value) {
     let input;
-    if (name === 'priority' || name === 'assigned_to') {
+    if (name === 'priority' || name === 'assigned_to' || name === 'team' || name === 'impact') {
       input = el('select', { name });
-      const opts = name === 'priority' ? [['', 'Choose'], ...L.PRIORITIES.map((p) => [p, p])] : [['', 'Unassigned'], ...state.technicians.map((t) => [t, t])];
+      const opts = name === 'impact' ? L.IMPACTS.map((i) => [i, i]) : name === 'team' ? [['', 'Choose'], ...L.TEAMS.map((t) => [t, t])] : name === 'priority' ? [['', 'Choose'], ...L.PRIORITIES.map((p) => [p, p])] : [['', 'Unassigned'], ...state.technicians.map((t) => [t, t])];
       fillSelect(input, opts, value);
     } else {
       input = el('input', { name, value, type: name === 'created' || name === 'due' ? 'date' : 'text', maxLength: 200 });
@@ -128,17 +222,26 @@
     const o = id ? state.orders.find((x) => x.id === id) : { created: L.localDate() };
     if (id && (!o || !L.canSee(user, o))) { say('Work order not found.'); return; }
     $('order-title').textContent = id ? `${id}: ${o.customer}` : 'New work order';
-    $('order-warnings').replaceChildren(...(id ? L.warnings(o) : []).map((w) => el('p', { className: 'warn', textContent: 'Check: ' + w })));
+    $('order-warnings').replaceChildren(...(id ? L.warnings(o) : []).map((w) => el('p', { className: 'warn', textContent: 'Data to fix: ' + w })));
     $('fields').replaceChildren(...L.FIELDS.map((f) => field(f, o[f] || '')));
     $('form-error').textContent = '';
-    $('save').hidden = user.role !== 'dispatcher';
+    $('order-form').hidden = user.role !== 'dispatcher'; // a technician gets the facts as text instead
+    if (id && user.role !== 'dispatcher') $('order-warnings').prepend(el('p', {}, teamTag(o.team), ' ', impactTag(o), ` ${o.issue}, ${o.town}. Due ${showDate(o.due)}.`));
     $('status-area').replaceChildren();
-    $('audit-area').replaceChildren();
+    for (const area of ['audit-area', 'notes-area', 'suggest-area']) $(area).replaceChildren();
+    $('action-error').textContent = '';
     if (id) {
       const buttons = L.allowedStatuses(o, user).map((s) => el('button', {
-        type: 'button', textContent: s === 'Cancelled' ? 'Cancel this work order' : 'Move to ' + s, onclick: () => moveTo(s),
+        type: 'button', className: s === 'Cancelled' ? '' : 'primary', onclick: () => (s === 'Completed' || s === 'Cancelled' ? confirmStatus(id, s) : act(() => L.changeStatus(state, id, s, user))),
+        textContent: s === 'Cancelled' ? 'Cancel this work order' : s === 'Completed' ? 'Mark complete' : 'Move to ' + s,
       }));
       $('status-area').append(el('div', { className: 'status-row' }, pill(o.status), ...buttons));
+      const today = L.localDate();
+      for (const w of L.rescheduleReasons(o, state, today)) $('order-warnings').append(el('p', { className: 'resched', textContent: 'May need rescheduling: ' + w }));
+      if (o.follow_up_of) $('order-warnings').append(el('p', { className: 'muted', textContent: 'Follow-up of ' + o.follow_up_of }));
+      if (L.isOpen(o)) showDelay(o);
+      if (L.isOpen(o) && user.role === 'dispatcher') showSuggestions(o, today);
+      showNotes(o);
       const entries = state.audit.filter((a) => a.work_order_id === id).reverse();
       const table = el('table', {},
         el('thead', {}, el('tr', {}, ...['When', 'Who', 'What changed', 'Old value', 'New value'].map((h) => el('th', { textContent: h })))),
@@ -150,15 +253,69 @@
     if (!$('order-dialog').open) $('order-dialog').showModal();
   }
 
-  function moveTo(status) {
+  // Runs a button action: refuses if the form has unsaved edits, saves, and redraws.
+  function unsaved() {
     const o = state.orders.find((x) => x.id === openId);
-    const dirty = user.role === 'dispatcher' && L.FIELDS.some((f) => $('order-form').elements[f].value !== (o[f] || ''));
-    if (dirty) { $('form-error').textContent = 'Save your edits before changing the status.'; return; }
+    const dirty = $('order-dialog').open && user.role === 'dispatcher' && L.FIELDS.some((f) => $('order-form').elements[f].value !== (o[f] || ''));
+    if (dirty) $('action-error').textContent = 'Save your edits below first.';
+    return dirty;
+  }
+  // Completed and Cancelled cannot be undone, so these two ask once, with room for a closing note.
+  function confirmStatus(id, status) {
+    if (unsaved()) return;
+    const o = state.orders.find((x) => x.id === id);
+    const done = status === 'Completed';
+    const box = el('textarea', { id: 'closing-note', rows: 3, maxLength: 1000 });
+    const error = el('p', { className: 'error', role: 'alert' });
+    const submit = el('button', { type: 'button', className: 'primary', textContent: done ? 'Submit as complete' : 'Cancel this work order', onclick: () => {
+      try {
+        let next = L.changeStatus(state, id, status, user).state;
+        if (box.value.trim()) next = L.addNote(next, id, box.value, user).state;
+        if (save(next)) say(`${id} is ${status}.`);
+        $('info-dialog').close();
+        render();
+        if ($('order-dialog').open) openOrder(id);
+      } catch (e) { error.textContent = e.message; }
+    } });
+    info(done ? `Complete ${id}?` : `Cancel ${id}?`, [el('p', { textContent: `${o.customer}: ${o.issue}. This cannot be undone.` }), el('label', { className: 'stack' }, 'Closing note (optional)', box), error], [submit]);
+  }
+  function act(change) {
+    const o = state.orders.find((x) => x.id === openId);
+    if (unsaved()) return;
     try {
-      save(L.changeStatus(state, openId, status, user).state);
+      const result = change();
+      save(result.state);
       render();
-      openOrder(openId);
-    } catch (e) { $('form-error').textContent = e.message; }
+      openOrder(result.id);
+    } catch (e) { $('action-error').textContent = e.message; }
+  }
+  function showDelay(o) {
+    const select = el('select', {});
+    fillSelect(select, [['', 'On track'], ...L.DELAYS.map((d) => [d, d])], o.delay_reason || '');
+    select.id = 'delay';
+    select.addEventListener('change', () => { act(() => L.setDelay(state, o.id, select.value, user)); if (select.isConnected) select.value = o.delay_reason || ''; });
+    $('status-area').append(el('div', { className: 'status-row' }, el('label', {}, 'Progress ', select)));
+  }
+  function showSuggestions(o, today) {
+    const list = L.recommend(state, o, today);
+    $('suggest-area').append(el('h3', { textContent: 'Recommended technicians, nearest available first' }));
+    if (!list.length) { $('suggest-area').append(el('p', { className: 'muted', textContent: 'No other technician is available today.' })); return; }
+    $('suggest-area').append(el('ul', { className: 'suggest' }, ...list.map((r) => {
+      const distance = r.miles == null ? 'Distance unknown' : r.miles === 0 ? `In ${o.town}` : `About ${r.miles} miles away`;
+      const where = r.town ? `${distance} (${r.town}, ${r.from})` : distance;
+      return el('li', {}, el('div', {}, el('strong', { textContent: r.name }), ` ${r.match ? '' : `${r.team} team. `}${r.busy ? 'On a job now' : 'Available'}. ${where}. ${r.open} open order${r.open === 1 ? '' : 's'}.`),
+        el('button', { type: 'button', textContent: 'Assign', ariaLabel: 'Assign ' + r.name, onclick: () => act(() => L.assign(state, o.id, r.name, user)) }));
+    })));
+  }
+  function showNotes(o) {
+    const box = el('textarea', { id: 'note', rows: 3, maxLength: 1000 });
+    const buttons = [el('button', { type: 'button', textContent: 'Add note', onclick: () => act(() => L.addNote(state, o.id, box.value, user)) })];
+    if (o.status === 'In Progress' || o.status === 'Completed') buttons.push(el('button', { type: 'button', textContent: 'Needs additional work', onclick: () => act(() => L.needsMoreWork(state, o.id, box.value, user)) }));
+    const notes = state.audit.filter((a) => a.work_order_id === o.id && a.field === 'note').reverse();
+    $('notes-area').append(el('h3', { textContent: 'Notes' }),
+      ...notes.map((n) => el('p', { className: 'note' }, n.new_value, el('span', { className: 'muted', textContent: `${n.actor}, ${new Date(n.changed_at).toLocaleString()}` }))),
+      el('label', { className: 'stack' }, 'New note', box), el('div', { className: 'actions' }, ...buttons),
+      buttons.length > 1 ? el('p', { className: 'muted', textContent: o.status === 'Completed' ? 'Needs additional work opens a linked follow-up order and keeps this one as finished.' : 'Needs additional work keeps this order open and flags it for the dispatcher. Write what is needed in the note.' }) : '');
   }
 
   $('order-form').addEventListener('submit', (event) => {
@@ -180,6 +337,11 @@
   });
 
   // ---------- smaller dialogs ----------
+  function saveFile(name, text, type) {
+    const url = URL.createObjectURL(new Blob([text], { type }));
+    el('a', { href: url, download: name }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
   function info(title, body, actions = []) {
     $('info-title').textContent = title;
     $('info-body').replaceChildren(...body);
@@ -198,42 +360,47 @@
     ]);
   }
   function showTechnicians() {
-    const input = el('input', { type: 'text', maxLength: 100 });
-    const error = el('p', { className: 'error' });
-    const form = el('form', { className: 'bar' }, el('label', {}, 'Name', input), el('button', { type: 'submit', className: 'primary', textContent: 'Add technician' }));
-    form.addEventListener('submit', (event) => {
-      event.preventDefault();
-      try { save(L.addTechnician(state, input.value, user).state); render(); showTechnicians(); }
-      catch (e) { error.textContent = e.message; }
-    });
-    info('Technicians', [el('ul', {}, ...state.technicians.map((t) => el('li', { textContent: t }))), form, error]);
+    const today = L.localDate();
+    const error = el('p', { className: 'error', role: 'alert' });
+    const attempt = (change) => { try { save(change().state); render(); showTechnicians(); } catch (e) { error.textContent = e.message; } };
+    info('Call-ins', [error, ...state.technicians.map((t) => techCard(t, today, attempt))]);
+  }
+  function showMbs() {
+    const updates = L.mbsUpdates(state);
+    const download = el('button', { type: 'button', textContent: 'Download updates', disabled: !updates.length, onclick: () => saveFile('mbs-updates.json', JSON.stringify(updates, null, 2), 'application/json') });
+    info('MBS updates', [
+      el('p', { textContent: 'This demo is not connected to MBS. These changes are waiting to be sent. In production, a server would send each one to update the master record and mark it as received.' }),
+      updates.length ? el('ul', {}, ...updates.slice().reverse().map((u) => el('li', { textContent: `${u.work_order_id}: ${LABELS[u.field] || u.field} ${u.old_value ? `changed from "${u.old_value}" to` : 'set to'} "${u.new_value || 'blank'}" by ${u.actor}` }))) : el('p', { className: 'muted', textContent: 'No changes yet. Update a work order to see it here.' }),
+    ], [download]);
   }
 
   // ---------- events ----------
-  $('viewer').addEventListener('change', (e) => {
-    user = e.target.value ? { role: 'technician', name: e.target.value } : { role: 'dispatcher', name: '' };
+  function setView(role, name = user.name) {
+    user = { role, name };
+    try { localStorage.setItem(KEY + '-view', JSON.stringify(user)); } catch { /* the choice just will not be remembered */ }
     say('');
     render();
-  });
+  }
+  $('viewer').addEventListener('change', (e) => setView('technician', e.target.value));
+  for (const role of ['technician', 'dispatcher', 'admin']) $('view-' + role).addEventListener('click', () => setView(role));
   $('search').addEventListener('input', render);
-  for (const id of ['f-status', 'f-town', 'f-priority', 'f-past', 'f-flagged']) $(id).addEventListener('change', render);
-  $('clear').addEventListener('click', () => {
-    for (const id of ['search', 'f-status', 'f-town', 'f-priority']) $(id).value = '';
-    $('f-past').checked = $('f-flagged').checked = false;
+  for (const id of ['f-team', 'f-status', 'f-town', 'f-priority', 'f-show', 'sort']) $(id).addEventListener('change', render);
+  function clearFilters() {
+    for (const id of ['search', 'f-team', 'f-status', 'f-town', 'f-priority', 'f-show']) $(id).value = '';
+    say('');
     render();
-  });
-  $('sort').addEventListener('click', () => { sort = sort === 'asc' ? 'desc' : 'asc'; render(); });
+  }
+  $('clear').addEventListener('click', clearFilters);
   $('new').addEventListener('click', () => openOrder(null));
   $('techs').addEventListener('click', showTechnicians);
+  $('mbs').addEventListener('click', showMbs);
   $('show-report').addEventListener('click', showReport);
   $('reset').addEventListener('click', () => info('Reset to sample data?',
     [el('p', { textContent: 'This removes every change and audit entry saved in this browser.' })],
     [el('button', { type: 'button', className: 'primary', textContent: 'Reset', onclick: () => { $('info-dialog').close(); loadSample(); } })]));
   $('export').addEventListener('click', () => {
     const list = L.filterOrders(state, filters(), user, L.localDate());
-    const url = URL.createObjectURL(new Blob(['\uFEFF' + L.toCsv(list)], { type: 'text/csv;charset=utf-8' }));
-    el('a', { href: url, download: `work-orders-${L.localDate()}.csv` }).click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    saveFile(`work-orders-${L.localDate()}.csv`, '\uFEFF' + L.toCsv(list), 'text/csv;charset=utf-8');
     say(`Exported ${list.length} work orders.`);
   });
   $('import').addEventListener('change', async (e) => {
@@ -256,5 +423,11 @@
     render();
   });
 
+  // Reopen in the view this person used last. On wide screens the filters start open.
+  try {
+    const last = JSON.parse(localStorage.getItem(KEY + '-view'));
+    if (last && ['technician', 'dispatcher', 'admin'].includes(last.role)) user = last;
+  } catch { /* start as dispatcher */ }
+  $('filters').open = window.innerWidth > 760;
   if (load()) render(); else loadSample();
 })();

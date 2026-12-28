@@ -4,25 +4,41 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Fiber Work Orders</title>
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=6">
 </head>
 <body>
   <header>
     <div class="inner">
       <h1>Fiber Work Orders</h1>
-      <label>View as <select id="viewer"></select></label>
+      <div class="views" role="group" aria-label="View">
+        <button id="view-technician" type="button">Technician</button>
+        <button id="view-dispatcher" type="button">Dispatcher</button>
+        <button id="view-admin" type="button">Admin</button>
+      </div>
     </div>
   </header>
-  <nav class="dispatcher" aria-label="Setup tools">
+  <nav data-roles="dispatcher admin" aria-label="Tools">
     <div class="inner">
-      <label class="button">Import CSV <input id="import" type="file" accept=".csv,text/csv"></label>
+      <button id="techs" data-roles="dispatcher" type="button">Call-ins</button>
+      <label class="button" data-roles="dispatcher">Import CSV <input id="import" type="file" accept=".csv,text/csv"></label>
       <button id="show-report" type="button">Import report</button>
-      <button id="techs" type="button">Technicians</button>
-      <button id="reset" type="button">Reset to sample data</button>
+      <button id="mbs" type="button">MBS updates</button>
+      <button id="reset" data-roles="admin" type="button">Reset to sample data</button>
     </div>
   </nav>
   <main>
     <p id="message" role="status" hidden></p>
+    <div id="tech-page" data-roles="technician">
+      <div class="bar">
+        <label class="grow">Technician <select id="viewer"></select></label>
+        <div class="segments" role="group" aria-label="Team" id="tech-team"></div>
+      </div>
+      <div id="cards"></div>
+    </div>
+
+    <div id="admin-page" data-roles="admin"></div>
+
+    <div data-roles="dispatcher">
     <section aria-labelledby="summary-title">
       <h2 id="summary-title">Summary <span class="muted">Select a count to filter the list</span></h2>
       <div id="summary"></div>
@@ -31,18 +47,21 @@
 
     <section aria-labelledby="list-title">
       <div class="bar">
-        <h2 id="list-title" class="grow">Work orders <span id="count" class="muted"></span></h2>
+        <h2 id="list-title" class="grow">All work orders <span id="count" class="muted"></span></h2>
         <button id="export" type="button">Export this list to CSV</button>
-        <button id="new" class="primary dispatcher" type="button">New work order</button>
+        <button id="new" class="primary" type="button">New work order</button>
       </div>
       <div class="bar filters">
         <label class="grow">Search <input id="search" type="search" placeholder="ID, customer, town, issue, technician"></label>
+        <details id="filters"><summary>Filters</summary><div class="bar">
+        <label>Team <select id="f-team"></select></label>
         <label>Status <select id="f-status"></select></label>
         <label>Town <select id="f-town"></select></label>
         <label>Priority <select id="f-priority"></select></label>
-        <label class="check"><input id="f-past" type="checkbox"> Past due</label>
-        <label class="check"><input id="f-flagged" type="checkbox"> Needs a check</label>
+        <label>Show <select id="f-show"></select></label>
+        <label>Sort <select id="sort"></select></label>
         <button id="clear" type="button">Clear filters</button>
+        </div></details>
       </div>
     </section>
 
@@ -50,10 +69,11 @@
       <table>
         <thead><tr>
           <th>ID</th><th>Status</th><th>Customer</th><th>Town</th><th>Issue</th><th>Priority</th><th>Technician</th><th>Created</th>
-          <th id="due-head"><button id="sort" type="button">Due</button></th>
+          <th>Due</th>
         </tr></thead>
         <tbody id="rows"></tbody>
       </table>
+    </div>
     </div>
   </main>
 
@@ -61,6 +81,8 @@
     <div class="dialog-head"><h2 id="order-title"></h2><button type="button" data-close>Close</button></div>
     <div id="order-warnings"></div>
     <div id="status-area"></div>
+    <p id="action-error" class="error" role="alert"></p>
+    <div id="suggest-area"></div>
     <form id="order-form" novalidate>
       <div id="fields" class="fields"></div>
       <p id="form-error" class="error" role="alert"></p>
@@ -68,6 +90,7 @@
         <button id="save" class="primary" type="submit">Save</button>
       </div>
     </form>
+    <div id="notes-area"></div>
     <div id="audit-area"></div>
   </dialog>
 
@@ -77,7 +100,7 @@
     <div class="actions" id="info-actions"></div>
   </dialog>
 
-  <script src="logic.js"></script>
-  <script src="app.js"></script>
+  <script src="logic.js?v=6"></script>
+  <script src="app.js?v=6"></script>
 </body>
 </html>
