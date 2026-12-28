@@ -104,6 +104,9 @@ details > summary { cursor: pointer; font-weight: 600; color: var(--blue); paddi
 .weekend .actions { margin-top: 10px; }
 #admin-page h2 { margin: 24px 0 10px; }
 #admin-page > h2:first-child { margin-top: 0; }
+.card.first { border: 2px solid var(--brand); border-top-width: 5px; }
+.first-label { background: var(--tint); border-radius: 6px; padding: 8px 10px; }
+#cards .call-in { margin-top: 24px; }
 .ok { color: #1c5a30; font-weight: 600; }
 .segments { display: flex; }
 .segments button { border-radius: 0; margin-left: -1px; min-height: 44px; }

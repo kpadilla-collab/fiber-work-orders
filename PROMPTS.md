@@ -23,3 +23,4 @@ What I asked Claude for during the timed build, in order, in my own words, and w
 | 17 | "ideatek top customers such as school districts during the school year, hospitals etc have to escalated at the absolute highest priority" | Hospitals always first, school districts first during the school year. Planned work is not included. |
 | 18 | "need a button added to send back to dispatch to reschedule" | One-tap button on the technician card. The job is flagged for dispatch until it gets a new due date. |
 | 19 | "need to have a note as a required field when sending back to dispatch" | The job cannot be sent back without a note. |
+| 20 | "on work orders urgency should be at the top of the list when viewing what to work. Went to mobile view on my phone and up next urgent was at the bottom" | One list, most urgent first, with the top card marked Work next. |

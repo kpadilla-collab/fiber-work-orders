@@ -29,6 +29,7 @@
 22. **Added a performance dashboard, fair workload and repeat-caller flags.** A test caught a bug: correcting `In progress` to `In Progress` on import was counted as a late arrival. Fixed, so only a technician's own tap counts.
 23. **Put hospitals and schools first.** They go ahead of any score, with schools limited to the school year.
 24. **Added Send back to dispatch** after I tested the live app as a technician and needed a way to hand a job back. A note is required. Setting a new due date clears it.
+25. **Put the most urgent job at the top on phones.** I opened the app on my phone and the urgent work was at the bottom. The technician page is now one list in urgency order.
 
 [PROMPTS.md](PROMPTS.md) lists what I asked for at each point.
 

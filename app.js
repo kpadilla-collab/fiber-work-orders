@@ -160,20 +160,17 @@
     }));
     const mine = L.filterOrders(state, { sort: 'urgent', team: techTeam }, user, today);
     const group = (title, list, empty) => el('section', {}, el('h2', {}, `${title} `, el('span', { className: 'muted', textContent: list.length })),
-      list.length ? el('div', { className: 'cards' }, ...list.map((o) => card(o, today))) : el('p', { className: 'muted', textContent: empty }));
+      list.length ? el('div', { className: 'cards' }, ...list.map((o) => card(o, today, o === active[0]))) : el('p', { className: 'muted', textContent: empty }));
     const done = mine.filter((o) => !L.isOpen(o));
     const sentBack = (o) => L.isOpen(o) && o.delay_reason === L.SENT_BACK;
     const back = mine.filter(sentBack);
-    const waiting = mine.filter((o) => L.isOpen(o) && o.status !== 'In Progress' && !sentBack(o));
-    const needsDate = (o) => L.rescheduleReasons(o, state, today).length > 0;
-    const moves = waiting.filter(needsDate);
+    const active = mine.filter((o) => L.isOpen(o) && !sentBack(o));
+    // One list, already in urgency order, so the first card is always the job to work.
     $('cards').replaceChildren(
-      user.name ? callInCard(today) : '', nextUp(today) || '',
-      group('Working on now', mine.filter((o) => o.status === 'In Progress' && !sentBack(o)), 'No job started.'),
-      moves.length ? group('May need rescheduling, most urgent first', moves) : '',
-      group('Up next, most urgent first', waiting.filter((o) => !needsDate(o)), 'Nothing else waiting.'),
+      group('Your jobs, most urgent first', active, 'Nothing waiting.'),
       back.length ? group('Sent back, waiting for a new date', back) : '',
-      done.length ? el('details', {}, el('summary', { textContent: `Finished (${done.length})` }), el('div', { className: 'cards' }, ...done.map((o) => card(o, today)))) : '');
+      done.length ? el('details', {}, el('summary', { textContent: `Finished (${done.length})` }), el('div', { className: 'cards' }, ...done.map((o) => card(o, today)))) : '',
+      user.name ? callInCard(today) : '');
   }
   function callInCard(today) {
     const name = user.name, out = L.isOut(state, name, today), info = L.techInfo(state, name), calledIn = info.out_until >= today;
@@ -187,7 +184,7 @@
         calledIn ? el('button', { type: 'button', textContent: 'Back to work', onclick: () => set('', 'Welcome back. Dispatch can see you are available.') })
           : el('button', { type: 'button', textContent: 'Call in today', onclick: () => set(today, 'You are marked out today. Dispatch can see it.') })));
   }
-  function card(o, today) {
+  function card(o, today, first) {
     const late = L.isPastDue(o, today), flags = L.rescheduleReasons(o, state, today);
     const button = (text, onclick, className = '') => el('button', { type: 'button', textContent: text, onclick, className });
     const step = L.allowedStatuses(o, user)[0];
@@ -201,7 +198,8 @@
         : button('Running behind', () => quick(() => L.setDelay(state, o.id, 'Running behind', user), `Dispatch can see ${o.id} is running behind.`)));
     }
     buttons.push(button(o.status === 'In Progress' || o.status === 'Completed' ? 'Notes or more work' : 'Notes', () => { openOrder(o.id); $('note').focus(); }));
-    return el('article', { className: `card ${o.team.toLowerCase()}${late ? ' late' : ''}` },
+    return el('article', { className: `card ${o.team.toLowerCase()}${late ? ' late' : ''}${first ? ' first' : ''}` },
+      first ? el('p', { className: 'first-label' }, el('strong', { textContent: 'Work next. ' }), why(L.score(o, state, today))) : null,
       el('div', { className: 'card-top' }, teamTag(o.team), slaTag(o), weekendTag(o), repeatTag(o), movedTag(o), pill(o.status), late ? el('span', { className: 'late-tag', textContent: lateBy(o, today) }) : null),
       impactTag(o), el('h3', { textContent: o.issue }), el('p', {}, el('strong', { textContent: o.customer }), `, ${o.town}`),
       el('p', { className: 'muted', textContent: `${o.id} · Due ${showDate(o.due)} · Priority: ${o.priority || 'Not set'}${L.isOpen(o) ? ` · Score ${L.score(o, state, today).total}` : ''}` }),
