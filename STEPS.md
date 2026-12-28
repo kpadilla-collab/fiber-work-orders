@@ -19,7 +19,7 @@
 12. **Added scheduling help.** Most urgent orders come first. Orders are flagged when a technician is out, delayed, or on two jobs at once, or when a job is still in progress after its due date. The app recommends technicians: right team, then available, then nearest.
 13. **Added notes, additional work and MBS updates.** Changes wait in a queue that can be downloaded. Nothing is sent.
 14. **Split the app into Technician, Dispatcher and Admin views** with Residential and Business teams. The technician view is built for a phone.
-15. **Tested again:** 31 automated tests, plus a run through all three views at desktop and phone size. That run showed the dispatcher list had lost its phone layout, which was fixed.
+15. **Tested again:** 32 automated tests, plus a run through all three views at desktop and phone size. That run showed the dispatcher list had lost its phone layout, which was fixed.
 16. **Expedited business orders and shared outages.** Orders affecting more customers come first. Within past due, may need rescheduling and other open work, business orders come before residential.
 17. **Added call-ins for technicians.** They mark themselves out in one tap. The dispatcher gets a list of jobs to cover, most urgent first, and can reassign each one. The call-in is logged on every affected order.
 18. **Added vacation and overtime.** Jobs due during a vacation are flagged. Technicians near 40 hours are recommended after others.
@@ -28,6 +28,7 @@
 21. **Added weekend coverage.** Business trouble is marked "Respond today" on Saturday and Sunday. Tested with the clock set to a Saturday.
 22. **Added a performance dashboard, fair workload and repeat-caller flags.** A test caught a bug: correcting `In progress` to `In Progress` on import was counted as a late arrival. Fixed, so only a technician's own tap counts.
 23. **Put hospitals and schools first.** They go ahead of any score, with schools limited to the school year.
+24. **Added Send back to dispatch** after I tested the live app as a technician and needed a way to hand a job back. A note is required. Setting a new due date clears it.
 
 [PROMPTS.md](PROMPTS.md) lists what I asked for at each point.
 

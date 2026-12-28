@@ -141,7 +141,7 @@
   }
   // The one job to work next, with the reason. The dispatcher sees everyone's; a technician sees their own.
   function nextUp(today) {
-    const o = L.filterOrders(state, { sort: 'urgent', team: user.role === 'technician' ? techTeam : '' }, user, today).find(L.isOpen);
+    const o = L.filterOrders(state, { sort: 'urgent', team: user.role === 'technician' ? techTeam : '' }, user, today).find((x) => L.isOpen(x) && !(user.role === 'technician' && x.delay_reason === L.SENT_BACK));
     if (!o) return null;
     const s = L.score(o, state, today);
     return el('section', { className: 'next' }, el('div', {}, el('h2', { textContent: `Work next: ${o.id}, ${o.issue}` }),
@@ -162,14 +162,17 @@
     const group = (title, list, empty) => el('section', {}, el('h2', {}, `${title} `, el('span', { className: 'muted', textContent: list.length })),
       list.length ? el('div', { className: 'cards' }, ...list.map((o) => card(o, today))) : el('p', { className: 'muted', textContent: empty }));
     const done = mine.filter((o) => !L.isOpen(o));
-    const waiting = mine.filter((o) => L.isOpen(o) && o.status !== 'In Progress');
+    const sentBack = (o) => L.isOpen(o) && o.delay_reason === L.SENT_BACK;
+    const back = mine.filter(sentBack);
+    const waiting = mine.filter((o) => L.isOpen(o) && o.status !== 'In Progress' && !sentBack(o));
     const needsDate = (o) => L.rescheduleReasons(o, state, today).length > 0;
     const moves = waiting.filter(needsDate);
     $('cards').replaceChildren(
       user.name ? callInCard(today) : '', nextUp(today) || '',
-      group('Working on now', mine.filter((o) => o.status === 'In Progress'), 'No job started.'),
+      group('Working on now', mine.filter((o) => o.status === 'In Progress' && !sentBack(o)), 'No job started.'),
       moves.length ? group('May need rescheduling, most urgent first', moves) : '',
       group('Up next, most urgent first', waiting.filter((o) => !needsDate(o)), 'Nothing else waiting.'),
+      back.length ? group('Sent back, waiting for a new date', back) : '',
       done.length ? el('details', {}, el('summary', { textContent: `Finished (${done.length})` }), el('div', { className: 'cards' }, ...done.map((o) => card(o, today)))) : '');
   }
   function callInCard(today) {
@@ -192,8 +195,9 @@
     if (step === 'Completed') buttons.push(button('Mark complete', () => confirmStatus(o.id, step), 'primary'));
     else if (step) buttons.push(button(step === 'In Progress' ? 'Arrived, start job' : 'Schedule', () => quick(() => L.changeStatus(state, o.id, step, user), `${o.id} is now ${step}.`), 'primary'));
     if (o.status === 'In Progress' || o.status === 'Scheduled') {
+      if (o.delay_reason !== L.SENT_BACK) buttons.push(button('Send back to dispatch', () => askSendBack(o.id)));
       buttons.push(o.delay_reason
-        ? button('Back on track', () => quick(() => L.setDelay(state, o.id, '', user), `${o.id} is back on track.`))
+        ? button(o.delay_reason === L.SENT_BACK ? 'Take it back' : 'Back on track', () => quick(() => L.setDelay(state, o.id, '', user), `${o.id} is back on track.`))
         : button('Running behind', () => quick(() => L.setDelay(state, o.id, 'Running behind', user), `Dispatch can see ${o.id} is running behind.`)));
     }
     buttons.push(button(o.status === 'In Progress' || o.status === 'Completed' ? 'Notes or more work' : 'Notes', () => { openOrder(o.id); $('note').focus(); }));
@@ -358,6 +362,20 @@
     } });
     info(done ? `Complete ${id}?` : `Cancel ${id}?`, [el('p', { textContent: `${o.customer}: ${o.issue}. This cannot be undone.` }), el('label', { className: 'stack' }, 'Closing note (optional)', box), error], [submit]);
   }
+  function askSendBack(id) {
+    const o = state.orders.find((x) => x.id === id);
+    const box = el('textarea', { id: 'back-note', rows: 3, maxLength: 1000, required: true });
+    const error = el('p', { className: 'error', role: 'alert' });
+    const submit = el('button', { type: 'button', className: 'primary', textContent: 'Send back to dispatch', onclick: () => {
+      try {
+        if (save(L.sendBack(state, id, box.value, user).state)) say(`${id} was sent back. Dispatch will set a new date.`);
+        $('info-dialog').close();
+        render();
+      } catch (e) { error.textContent = e.message; box.focus(); }
+    } });
+    info(`Send ${id} back?`, [el('p', { textContent: `${o.customer}: ${o.issue}` }), el('label', { className: 'stack' }, 'Why does it need a new date? (required)', box), error], [submit]);
+    box.focus();
+  }
   function act(change) {
     const o = state.orders.find((x) => x.id === openId);
     if (unsaved()) return;
@@ -370,7 +388,7 @@
   }
   function showDelay(o) {
     const select = el('select', {});
-    fillSelect(select, [['', 'On track'], ...L.DELAYS.map((d) => [d, d])], o.delay_reason || '');
+    fillSelect(select, [['', 'On track'], ...L.DELAYS.filter((d) => d !== L.SENT_BACK || d === o.delay_reason).map((d) => [d, d])], o.delay_reason || '');
     select.id = 'delay';
     select.addEventListener('change', () => { act(() => L.setDelay(state, o.id, select.value, user)); if (select.isConnected) select.value = o.delay_reason || ''; });
     $('status-area').append(el('div', { className: 'status-row' }, el('label', {}, 'Progress ', select)));

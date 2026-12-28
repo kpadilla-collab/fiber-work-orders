@@ -19,7 +19,8 @@
   const REQUIRED_HEADERS = ['id', 'customer', 'town', 'issue', 'priority', 'status', 'assigned_to', 'created', 'due'];
   const EXPORT_HEADERS = [...REQUIRED_HEADERS, 'completed_on', 'delay_reason', 'team', 'account', 'service', ...COUNTS, 'arrive_by', 'est_hours', 'calls'];
   const MORE_WORK = 'Needs additional work';
-  const DELAYS = ['Taking longer than expected', 'Running behind', 'Waiting on parts or access', MORE_WORK];
+  const SENT_BACK = 'Sent back to dispatch to reschedule';
+  const DELAYS = ['Taking longer than expected', 'Running behind', 'Waiting on parts or access', MORE_WORK, SENT_BACK];
   // Approximate town centers, used only for straight-line distance.
   const TOWNS = {
     Buhler: [38.134, -97.770], Hutchinson: [38.061, -97.930], Inman: [38.231, -97.774],
@@ -330,7 +331,7 @@
     const away = awayFor(state, tech, o.due, today);
     if (away) why.push(away);
     const others = state.orders.filter((x) => x.id !== o.id && x.assigned_to === tech && isOpen(x));
-    const active = others.filter((x) => x.status === 'In Progress').map((x) => x.id);
+    const active = others.filter((x) => x.status === 'In Progress' && x.delay_reason !== SENT_BACK).map((x) => x.id);
     if (o.status === 'In Progress' && active.length) why.push(`${tech} is also in progress on ${active.join(', ')}`);
     const behind = others.filter((x) => x.delay_reason).map((x) => x.id);
     if (o.status !== 'In Progress' && behind.length && o.due <= addDays(today, 3)) why.push(`${tech} is delayed on ${behind.join(', ')}`);
@@ -416,6 +417,11 @@
       order[f] = check.value[f];
     }
     order.counts_confirmed = true; // a dispatcher has reviewed the form
+    // A new due date answers a job that was sent back.
+    if (order.delay_reason === SENT_BACK && order.due !== find(state, id, user).due) {
+      audit(next, id, 'delay_reason', SENT_BACK, '', actorName(user), now.toISOString());
+      order.delay_reason = '';
+    }
     return { state: next, id };
   }
   function changeStatus(state, id, to, user, now = new Date()) {
@@ -440,7 +446,13 @@
   }
   function setDelay(state, id, reason, user, now = new Date()) {
     if (reason && !DELAYS.includes(reason)) throw new Error('Choose a reason from the list');
+    if (reason === SENT_BACK) throw new Error('Use Send back to dispatch, which needs a note');
     return setField(state, id, 'delay_reason', reason, user, now);
+  }
+  function sendBack(state, id, note, user, now = new Date()) {
+    if (!String(note || '').trim()) throw new Error('Write a note so dispatch knows why');
+    if (!isOpen(find(state, id, user))) throw new Error('This order is already closed');
+    return setField(addNote(state, id, note, user, now).state, id, 'delay_reason', SENT_BACK, user, now);
   }
   function logCall(state, id, user, now = new Date()) {
     if (!isDispatcher(user)) throw new Error('Only a dispatcher can log a call');
@@ -632,7 +644,7 @@
     STATUSES, PRIORITIES, FIELDS, emptyState, parseDate, localDate, normalizeStatus, normalizePriority, parseCsv, toCsv,
     importCsv, warnings, isPastDue, validate, canSee, allowedStatuses, createOrder, updateOrder, changeStatus,
     addTechnician, filterOrders, summary, DELAYS, TOWNS, isOpen, daysBetween, techInfo, isOut, rescheduleReasons, recommend,
-    TEAMS, ACCOUNTS, SERVICES, POINTS, pointsFor, score, isCritical, guessAccount, respondToday, breakingPoint, setPoints, guessTeam, guessService, guessCounts, estimateHours, jobTimes, arrivedOnTime, workload, performance, earlierOrders, isRepeat, logCall, jobsToCover, timesMoved, awayUntil, overtime, setDelay, assign, addNote, needsMoreWork, mbsUpdates, setTechnician,
+    TEAMS, sendBack, SENT_BACK, ACCOUNTS, SERVICES, POINTS, pointsFor, score, isCritical, guessAccount, respondToday, breakingPoint, setPoints, guessTeam, guessService, guessCounts, estimateHours, jobTimes, arrivedOnTime, workload, performance, earlierOrders, isRepeat, logCall, jobsToCover, timesMoved, awayUntil, overtime, setDelay, assign, addNote, needsMoreWork, mbsUpdates, setTechnician,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Logic = api;
