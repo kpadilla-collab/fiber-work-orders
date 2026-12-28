@@ -212,7 +212,7 @@ test('teams: guessed on import, filterable, and matched in recommendations', () 
 
 test('points: the breaking point between homes, business, enterprise and MDU', () => {
   let { state } = sample();
-  const add = (over) => { const m = L.createOrder(state, { ...good, created: TODAY, due: '2027-01-05', ...over }, boss); assert.ok(m.id, JSON.stringify(m.errors)); state = m.state; return m.id; };
+  const add = (over) => { const m = L.createOrder(state, { ...good, customer: 'Customer ' + state.orders.length, created: TODAY, due: '2027-01-05', ...over }, boss); assert.ok(m.id, JSON.stringify(m.errors)); state = m.state; return m.id; };
   const points = (id) => L.score(get(state, id), state, TODAY).total;
   const enterprise = add({ team: 'Business', account: 'Enterprise SLA' });
   const block = add({ homes_affected: 12 });
@@ -303,4 +303,65 @@ test('weekends: business trouble must be answered the same day', () => {
   assert.equal(L.respondToday(get(state, 'WO-1004'), SAT), false); // closed
   assert.equal(L.score(get(state, 'WO-1002'), state, SAT).total - L.score(get(state, 'WO-1002'), state, MON).total, 20);
   assert.equal(L.filterOrders(state, { sort: 'urgent' }, boss, SAT)[0].id, 'WO-1002');
+});
+
+test('time allowed: standard by job, longer for business, and a dispatcher can set it', () => {
+  const { state } = sample();
+  assert.equal(L.estimateHours(get(state, 'WO-1003')), 1.5);
+  assert.equal(L.estimateHours(get(state, 'WO-1002')), 2.25);
+  assert.equal(L.estimateHours(get(state, 'WO-1009')), 4.5);
+  assert.equal(L.estimateHours({ ...get(state, 'WO-1003'), est_hours: 5 }), 5);
+  assert.deepEqual(Object.keys(L.createOrder(state, { ...good, est_hours: '-1', arrive_by: '25:00' }, boss).errors).sort(), ['arrive_by', 'est_hours']);
+});
+
+test('performance: on time, one visit, within time allowed', () => {
+  let { state } = sample();
+  const at = (h, m = 0) => new Date(2027, 0, 5, h, m);
+  const run = (over, start, end) => {
+    const m = L.createOrder(state, { ...good, assigned_to: 'T. Nguyen', due: '2027-01-05', arrive_by: '09:00', est_hours: '2', ...over }, boss);
+    state = m.state;
+    for (const [to, when] of [['Scheduled', at(7)], ['In Progress', start], ['Completed', end]]) state = L.changeStatus(state, m.id, to, nguyen, when).state;
+    return m.id;
+  };
+  assert.deepEqual(L.performance(state, 'T. Nguyen').onTime, { good: 0, of: 0 }); // fixing capitalization on import is not an arrival
+  run({}, at(8, 55), at(10, 30));             // on time, 1.6 hours of 2
+  const late = run({}, at(9, 20), at(12, 30)); // late, 3.2 hours of 2
+  state = L.needsMoreWork(state, late, 'Return with a splicer', boss).state;
+  const p = L.performance(state, 'T. Nguyen');
+  assert.deepEqual([p.onTime, p.firstVisit, p.inTime], [{ good: 1, of: 2 }, { good: 1, of: 2 }, { good: 1, of: 2 }]);
+});
+
+test('workload: a loaded technician is recommended after others, however quick they are', () => {
+  let { state } = sample();
+  assert.deepEqual([L.performance(state, 'T. Nguyen').balance, L.performance(state, 'D. Ortiz').balance], ['Heavy', 'Light']);
+  state = L.addTechnician(state, 'E. Free', admin).state;
+  state = L.changeStatus(state, 'WO-1010', 'In Progress', boss).state; // Ortiz is busy but not overloaded
+  assert.deepEqual(L.recommend(state, get(state, 'WO-1002'), TODAY).map((r) => r.name), ['E. Free', 'D. Ortiz', 'T. Nguyen']);
+});
+
+test('repeat problems raise the score', () => {
+  let { state } = sample();
+  const points = (id) => L.score(get(state, id), state, TODAY).total;
+  const before = points('WO-1003');
+  state = L.logCall(L.logCall(state, 'WO-1003', boss).state, 'WO-1003', boss).state;
+  assert.equal(points('WO-1003') - before, 10);
+  assert.throws(() => L.logCall(state, 'WO-1001', nguyen), /Only a dispatcher/);
+  const again = L.createOrder(state, { ...good, customer: 'a. brandt', town: 'inman', created: '2026-11-20', due: '2026-12-30' }, boss);
+  assert.deepEqual(L.earlierOrders(again.state, get(again.state, again.id)), ['WO-1010']);
+  assert.deepEqual(L.filterOrders(again.state, { show: 'repeat' }, boss, TODAY).map((o) => o.id), ['WO-1003', again.id]);
+});
+
+test('hospitals always go first, schools during the school year', () => {
+  let { state } = sample();
+  const add = (over) => { const m = L.createOrder(state, { ...good, team: 'Business', created: TODAY, due: '2027-01-05', ...over }, boss); assert.ok(m.id, JSON.stringify(m.errors)); state = m.state; return m.id; };
+  const zone = add({ customer: 'Zone', homes_affected: 900 });
+  const school = add({ customer: 'Test District', account: 'School district', service: 'Service degraded' });
+  const hospital = add({ customer: 'Test Hospital', account: 'Hospital' });
+  const planned = add({ customer: 'Other Hospital', account: 'Hospital', service: 'No outage' });
+  const order = (day) => L.filterOrders(state, { sort: 'urgent' }, boss, day).map((o) => o.id);
+  assert.deepEqual(order(TODAY).slice(0, 3), [hospital, school, zone]);
+  assert.deepEqual(order('2027-07-05').slice(0, 2), [hospital, zone]); // summer
+  assert.ok(order(TODAY).indexOf(planned) > 2);
+  assert.equal(L.guessAccount('Example USD 999'), 'School district');
+  assert.equal(L.guessAccount('Maple Dental'), 'Standard');
 });
