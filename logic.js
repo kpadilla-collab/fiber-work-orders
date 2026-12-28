@@ -6,10 +6,16 @@
   const PRIORITIES = ['High', 'Medium', 'Low'];
   const NEXT = { New: 'Scheduled', Scheduled: 'In Progress', 'In Progress': 'Completed' };
   const TEAMS = ['Residential', 'Business'];
-  const IMPACTS = ['One customer', 'Multiple customers', 'Area outage']; // smallest to largest
-  const FIELDS = ['team', 'impact', 'customer', 'town', 'issue', 'priority', 'assigned_to', 'created', 'due'];
+  const ACCOUNTS = ['Standard', 'MDU bulk agreement', 'Top revenue account', 'Enterprise SLA'];
+  const SERVICES = ['Service down', 'Service degraded', 'No outage'];
+  // Starting values, not IdeaTek policy. An admin can change them.
+  const POINTS = { home: 1, business: 10, mdu: 20, revenue: 30, enterprise: 40, weekend: 20 };
+  const LINE_DAMAGE = /fiber cut|cut fiber|conduit|pedestal|outage/i;
+  const PLACEHOLDER_HOMES = 10; // stands in for line damage until someone counts
+  const COUNTS = ['homes_affected', 'businesses_affected'];
+  const FIELDS = ['team', 'account', 'service', 'homes_affected', 'businesses_affected', 'customer', 'town', 'issue', 'priority', 'assigned_to', 'created', 'due'];
   const REQUIRED_HEADERS = ['id', 'customer', 'town', 'issue', 'priority', 'status', 'assigned_to', 'created', 'due'];
-  const EXPORT_HEADERS = [...REQUIRED_HEADERS, 'completed_on', 'delay_reason', 'team', 'impact'];
+  const EXPORT_HEADERS = [...REQUIRED_HEADERS, 'completed_on', 'delay_reason', 'team', 'account', 'service', ...COUNTS];
   const MORE_WORK = 'Needs additional work';
   const DELAYS = ['Taking longer than expected', 'Running behind', 'Waiting on parts or access', MORE_WORK];
   // Approximate town centers, used only for straight-line distance.
@@ -50,9 +56,15 @@
   const normalizeTeam = (value) => TEAMS.find((t) => t.toLowerCase() === key(value)) || '';
   // The old export has no team. "J. Alvarez" reads as a person, "Maple Dental" as a business. A dispatcher can correct it.
   const guessTeam = (customer) => (/^[A-Z]\.\s/.test(customer) ? 'Residential' : 'Business');
-  const normalizeImpact = (value) => IMPACTS.find((i) => i.toLowerCase() === key(value)) || '';
-  // Also missing from the old export. Damage to shared lines usually affects more than one customer.
-  const guessImpact = (issue) => (/fiber cut|cut fiber|conduit|pedestal|outage/i.test(issue) ? 'Multiple customers' : 'One customer');
+  const pick = (list, value) => list.find((x) => x.toLowerCase() === key(value)) || '';
+  // The old export does not say whether service is out, so it is read from the issue text.
+  const guessService = (issue) => (LINE_DAMAGE.test(issue) || /no signal|no service|no internet|down\b/i.test(issue) ? SERVICES[0]
+    : /slow|drop|static|intermittent/i.test(issue) ? SERVICES[1] : SERVICES[2]);
+  function guessCounts(team, issue) {
+    if (LINE_DAMAGE.test(issue)) return { homes_affected: PLACEHOLDER_HOMES, businesses_affected: team === 'Business' ? 1 : 0, counts_confirmed: false };
+    return { homes_affected: team === 'Business' ? 0 : 1, businesses_affected: team === 'Business' ? 1 : 0, counts_confirmed: true };
+  }
+  const parseCount = (v) => (clean(v) === '' ? 0 : /^\d{1,6}$/.test(clean(v)) ? Number(clean(v)) : null);
   // Reuse a spelling already in the system, so "buhler" and "Buhler" stay one town.
   const matchKnown = (value, known) => known.find((k) => key(k) === key(value)) || clean(value);
 
@@ -89,12 +101,12 @@
     return /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v;
   }
   const toCsv = (orders) =>
-    [EXPORT_HEADERS, ...orders.map((o) => EXPORT_HEADERS.map((h) => o[h]))]
+    [EXPORT_HEADERS, ...orders.map((o) => EXPORT_HEADERS.map((h) => (COUNTS.includes(h) && !o.counts_confirmed ? '' : o[h])))]
       .map((r) => r.map(csvCell).join(',')).join('\r\n') + '\r\n';
 
   // ---------- audit ----------
   function audit(state, id, field, oldValue, newValue, actor, at) {
-    state.audit.push({ work_order_id: id, field, old_value: oldValue || '', new_value: newValue || '', actor, changed_at: at });
+    state.audit.push({ work_order_id: id, field, old_value: String(oldValue ?? ''), new_value: String(newValue ?? ''), actor, changed_at: at });
   }
 
   // ---------- import ----------
@@ -111,6 +123,7 @@
     const at = now.toISOString();
     const inFile = new Set();
     let guessed = 0, guessedImpact = 0;
+    const blank = (v) => !clean(v);
 
     for (const { line, cells } of rows.slice(1)) {
       const raw = Object.fromEntries(headers.map((h, i) => [h, clean(cells[i])]));
@@ -131,9 +144,14 @@
       if (problems.length) { reject(problems.join('; ')); continue; }
 
       const priority = raw.priority ? normalizePriority(raw.priority) : '';
-      const team = normalizeTeam(raw.team), impact = normalizeImpact(raw.impact);
+      const homes = parseCount(raw.homes_affected), businesses = parseCount(raw.businesses_affected);
+      if (homes === null || businesses === null) { reject('The number of customers affected is not a whole number'); continue; }
+      const team = normalizeTeam(raw.team), noCounts = homes + businesses === 0;
+      const finalTeam = team || guessTeam(raw.customer);
+      const impact = !noCounts && !blank(raw.service);
+      const counts = noCounts ? guessCounts(finalTeam, raw.issue) : { homes_affected: homes, businesses_affected: businesses, counts_confirmed: true };
       const order = {
-        id, team: team || guessTeam(raw.customer), impact: impact || guessImpact(raw.issue), customer: raw.customer, issue: raw.issue, status, created, due,
+        id, team: finalTeam, account: pick(ACCOUNTS, raw.account) || ACCOUNTS[0], service: pick(SERVICES, raw.service) || guessService(raw.issue), ...counts, customer: raw.customer, issue: raw.issue, status, created, due,
         town: matchKnown(raw.town, next.orders.map((o) => o.town)),
         priority: priority || '',
         assigned_to: matchKnown(raw.assigned_to, next.technicians),
@@ -155,7 +173,7 @@
       }
       if (raw.priority && !priority) report.notes.push({ line, id, note: `Priority "${raw.priority}" is not recognized, so it was left as Not set` });
       audit(next, id, 'imported', '', `CSV line ${line}`, actor, at);
-      if (!impact) { guessedImpact++; audit(next, id, 'impact', raw.impact, order.impact, actor + ' (cleanup)', at); }
+      if (!impact) { guessedImpact++; for (const f of ['service', ...COUNTS]) if (String(raw[f] ?? '') !== String(order[f])) audit(next, id, f, raw[f], order[f], actor + ' (cleanup)', at); }
       if (!team) { guessed++; audit(next, id, 'team', raw.team, order.team, actor + ' (cleanup)', at); }
       for (const [f, from, to] of changes) {
         audit(next, id, f, from, to, actor + ' (cleanup)', at);
@@ -167,7 +185,7 @@
       inFile.add(id);
       report.added.push(id);
     }
-    if (guessedImpact) report.notes.unshift({ line: 1, id: 'all rows', note: `Who is affected was missing on ${guessedImpact} orders, so it was guessed from the issue. Line damage counts as Multiple customers` });
+    if (guessedImpact) report.notes.unshift({ line: 1, id: 'all rows', note: `Outage and customers affected were missing on ${guessedImpact} orders, so they were guessed from the issue. Open line damage uses ${PLACEHOLDER_HOMES} homes until someone enters the real count` });
     if (guessed) report.notes.unshift({ line: 1, id: 'all rows', note: `Team was missing on ${guessed} orders, so Residential or Business was guessed from the customer name` });
     return { state: next, report };
   }
@@ -177,6 +195,7 @@
   function warnings(o) {
     const w = [];
     if (!o.priority) w.push('Priority is not set');
+    if (isOpen(o) && o.counts_confirmed === false) w.push(`Confirm how many customers are affected (${PLACEHOLDER_HOMES} homes is a placeholder)`);
     if (o.due < o.created) w.push('Due date is before the created date');
     if (o.status === 'Completed' && !o.assigned_to) w.push('Completed with no technician assigned');
     return w;
@@ -186,7 +205,8 @@
   function validate(input, state, status) {
     const errors = {};
     const value = {
-      team: normalizeTeam(input.team), impact: normalizeImpact(input.impact),
+      team: normalizeTeam(input.team), account: pick(ACCOUNTS, input.account) || ACCOUNTS[0], service: pick(SERVICES, input.service),
+      homes_affected: parseCount(input.homes_affected), businesses_affected: parseCount(input.businesses_affected),
       customer: clean(input.customer), issue: clean(input.issue),
       town: matchKnown(input.town, state.orders.map((o) => o.town)),
       priority: normalizePriority(input.priority) || '',
@@ -198,7 +218,10 @@
       else if (value[f].length > 200) errors[f] = 'Keep this under 200 characters';
     }
     if (!value.team) errors.team = 'Choose Residential or Business';
-    if (!value.impact) errors.impact = 'Choose who is affected';
+    if (!value.service) errors.service = 'Choose one';
+    for (const f of COUNTS) if (value[f] === null) errors[f] = 'Enter a whole number';
+    if (value.homes_affected === 0 && value.businesses_affected === 0 && value.team) value[value.team === 'Business' ? 'businesses_affected' : 'homes_affected'] = 1;
+    if (value.account === 'Enterprise SLA' && value.team !== 'Business') errors.account = 'Enterprise SLA is for the Business team';
     if (!value.priority) errors.priority = 'Choose High, Medium or Low';
     if (!value.created) errors.created = 'Enter a valid date';
     if (!value.due) errors.due = 'Enter a valid date';
@@ -309,7 +332,7 @@
     const check = validate(input, state, 'New');
     if (!check.ok) return { errors: check.errors };
     const next = structuredClone(state);
-    const order = { id: nextId(next), ...check.value, status: 'New', completed_on: '', delay_reason: '' };
+    const order = { id: nextId(next), ...check.value, status: 'New', completed_on: '', delay_reason: '', counts_confirmed: true };
     next.orders.push(order);
     const at = now.toISOString();
     audit(next, order.id, 'new_order', '', order.id, actorName(user), at);
@@ -327,6 +350,7 @@
       audit(next, id, f, order[f], check.value[f], actorName(user), now.toISOString());
       order[f] = check.value[f];
     }
+    order.counts_confirmed = true; // a dispatcher has reviewed the form
     return { state: next, id };
   }
   function changeStatus(state, id, to, user, now = new Date()) {
@@ -448,18 +472,46 @@
   }
 
   // ---------- list and summary ----------
-  const rank = (o) => (PRIORITIES.indexOf(o.priority) + 4) % 4; // High 0, Medium 1, Low 2, Not set 3
-  // Open orders that affect more people go first. Then the levels below, business (SLA) first in each.
-  const reach = (o) => (isOpen(o) ? Math.max(IMPACTS.indexOf(o.impact), 0) : -1);
-  const isExpedited = (o) => isOpen(o) && o.team === 'Business';
-  // Past due (longest first), then may need rescheduling, then other open work, then closed.
-  function urgency(o, state, today) {
-    if (!isOpen(o)) return 3;
-    if (isPastDue(o, today)) return 0;
-    return rescheduleReasons(o, state, today).length ? 1 : 2;
+  // ---------- what to work next ----------
+  const pointsFor = (state) => ({ ...POINTS, ...state.points });
+  // Business trouble is covered seven days a week, so on Saturday and Sunday it cannot wait for Monday.
+  const isWeekend = (today) => [0, 6].includes(new Date(today + 'T00:00:00Z').getUTCDay());
+  const respondToday = (o, today) => isWeekend(today) && isOpen(o) && (o.team === 'Business' || o.businesses_affected > 0) && o.service !== 'No outage';
+  // One number per open order, with the reasons, so the order of work is a rule and not a guess.
+  function score(o, state, today) {
+    if (!isOpen(o)) return { total: 0, reasons: [] };
+    const p = pointsFor(state), reasons = [];
+    const add = (points, text) => { if (points) reasons.push({ points: Math.round(points * 10) / 10, text }); };
+    // Customer impact counts in full when service is down, less when it still works.
+    const weight = { 'Service down': 1, 'Service degraded': 0.7 }[o.service] || 0.5;
+    const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+    add(o.homes_affected * p.home * weight, plural(o.homes_affected, 'home', 'homes') + ' affected');
+    add(o.businesses_affected * p.business * weight, plural(o.businesses_affected, 'business', 'businesses') + ' affected');
+    if (o.account === 'MDU bulk agreement') add(p.mdu * weight, 'MDU bulk agreement');
+    if (o.account === 'Top revenue account') add(p.revenue * weight, 'Top revenue account');
+    if (o.account === 'Enterprise SLA') add(p.enterprise * weight, 'Enterprise SLA');
+    if (respondToday(o, today)) add(p.weekend, 'Weekend business coverage, respond today');
+    add({ High: 5, Medium: 2 }[o.priority] || 0, `${o.priority} priority`);
+    if (isPastDue(o, today)) { const d = daysBetween(o.due, today); add(Math.min(d, 10), `${plural(d, 'day', 'days')} late`); }
+    if (timesMoved(state, o.id)) add(3, 'Already rescheduled');
+    if (rescheduleReasons(o, state, today).length) add(2, 'May need rescheduling');
+    return { total: Math.round(reasons.reduce((n, x) => n + x.points, 0) * 10) / 10, reasons };
+  }
+  // How many homes out equal one enterprise SLA customer out.
+  const breakingPoint = (state) => { const p = pointsFor(state); return p.home > 0 ? Math.ceil((p.business + p.enterprise) / p.home) : null; };
+  function setPoints(state, change, user) {
+    if (!isAdmin(user)) throw new Error('Only an admin can change the points');
+    const next = structuredClone(state);
+    next.points = pointsFor(state);
+    for (const [k, v] of Object.entries(change)) {
+      const n = Number(v);
+      if (!(k in POINTS) || String(v).trim() === '' || !(n >= 0 && n <= 1000)) throw new Error('Points must be between 0 and 1000');
+      next.points[k] = n;
+    }
+    return { state: next };
   }
   function filterOrders(state, f, user, today) {
-    const moved = new Map(state.orders.map((o) => [o.id, timesMoved(state, o.id)]));
+    const scores = f.sort === 'urgent' ? new Map(state.orders.map((o) => [o.id, score(o, state, today).total])) : null;
     const words = key(f.search).split(' ').filter(Boolean);
     return state.orders
       .filter((o) => canSee(user, o))
@@ -477,7 +529,7 @@
       .sort((a, b) => {
         const byDue = a.due.localeCompare(b.due);
         if (f.sort !== 'urgent') return (byDue || a.id.localeCompare(b.id)) * (f.sort === 'desc' ? -1 : 1);
-        return reach(b) - reach(a) || urgency(a, state, today) - urgency(b, state, today) || isExpedited(b) - isExpedited(a) || (moved.get(b.id) > 0) - (moved.get(a.id) > 0) || byDue || rank(a) - rank(b) || a.id.localeCompare(b.id);
+        return isOpen(b) - isOpen(a) || scores.get(b.id) - scores.get(a.id) || byDue || a.id.localeCompare(b.id);
       });
   }
   function summary(orders, today, state = { orders }) {
@@ -503,7 +555,7 @@
     STATUSES, PRIORITIES, FIELDS, emptyState, parseDate, localDate, normalizeStatus, normalizePriority, parseCsv, toCsv,
     importCsv, warnings, isPastDue, validate, canSee, allowedStatuses, createOrder, updateOrder, changeStatus,
     addTechnician, filterOrders, summary, DELAYS, TOWNS, isOpen, daysBetween, techInfo, isOut, rescheduleReasons, recommend,
-    TEAMS, IMPACTS, isExpedited, guessTeam, guessImpact, jobsToCover, timesMoved, awayUntil, overtime, setDelay, assign, addNote, needsMoreWork, mbsUpdates, setTechnician,
+    TEAMS, ACCOUNTS, SERVICES, POINTS, pointsFor, score, respondToday, breakingPoint, setPoints, guessTeam, guessService, guessCounts, jobsToCover, timesMoved, awayUntil, overtime, setDelay, assign, addNote, needsMoreWork, mbsUpdates, setTechnician,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Logic = api;

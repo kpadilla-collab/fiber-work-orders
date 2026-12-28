@@ -19,11 +19,13 @@
 12. **Added scheduling help.** Most urgent orders come first. Orders are flagged when a technician is out, delayed, or on two jobs at once, or when a job is still in progress after its due date. The app recommends technicians: right team, then available, then nearest.
 13. **Added notes, additional work and MBS updates.** Changes wait in a queue that can be downloaded. Nothing is sent.
 14. **Split the app into Technician, Dispatcher and Admin views** with Residential and Business teams. The technician view is built for a phone.
-15. **Tested again:** 24 automated tests, plus a run through all three views at desktop and phone size. That run showed the dispatcher list had lost its phone layout, which was fixed.
+15. **Tested again:** 26 automated tests, plus a run through all three views at desktop and phone size. That run showed the dispatcher list had lost its phone layout, which was fixed.
 16. **Expedited business orders and shared outages.** Orders affecting more customers come first. Within past due, may need rescheduling and other open work, business orders come before residential.
 17. **Added call-ins for technicians.** They mark themselves out in one tap. The dispatcher gets a list of jobs to cover, most urgent first, and can reassign each one. The call-in is logged on every affected order.
 18. **Added vacation and overtime.** Jobs due during a vacation are flagged. Technicians near 40 hours are recommended after others.
 19. **Shortened the README** to fit the one-page limit and listed future connections: MBS, Paylocity and Zoho Desk.
+20. **Replaced the layered sort with a points score.** The earlier rules could not say when a residential outage outranks an enterprise customer. The score can, shows its reasons, and is used for "Work next". It replaces the order in steps 12 and 16.
+21. **Added weekend coverage.** Business trouble is marked "Respond today" on Saturday and Sunday. Tested with the clock set to a Saturday.
 
 [PROMPTS.md](PROMPTS.md) lists what I asked for at each point.
 

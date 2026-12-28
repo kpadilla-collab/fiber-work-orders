@@ -93,6 +93,15 @@ details > summary { cursor: pointer; font-weight: 600; color: var(--blue); paddi
 .call-in.out { background: #fff3d1; border-color: #e0a100; }
 .call-in .bar { margin-top: 0; }
 .call-in button { min-height: 44px; }
+.score { font-weight: 600; color: var(--blue); white-space: nowrap; }
+.next { display: flex; gap: 16px; justify-content: space-between; align-items: center; background: #fff; border: 2px solid var(--brand); border-radius: 8px; padding: 14px 16px; margin-bottom: 24px; }
+.next h2 { margin-bottom: 4px; }
+.next p { margin: 0; }
+.rules { margin-bottom: 28px; }
+.rules .bar label { flex: 0 1 180px; }
+.rules input { width: 100%; }
+.weekend { background: #fdecea; border: 1px solid var(--red); border-radius: 8px; padding: 14px 16px; margin-bottom: 14px; }
+.weekend .actions { margin-top: 10px; }
 .ok { color: #1c5a30; font-weight: 600; }
 .segments { display: flex; }
 .segments button { border-radius: 0; margin-left: -1px; min-height: 44px; }
