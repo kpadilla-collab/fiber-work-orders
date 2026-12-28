@@ -12,7 +12,7 @@ const nguyen = { role: 'technician', name: 'T. Nguyen' };
 const TODAY = '2026-12-28';
 const sample = () => L.importCsv(L.emptyState(), csv);
 const get = (s, id) => s.orders.find((o) => o.id === id);
-const good = { impact: 'One customer', team: 'Residential', customer: 'Test', town: 'buhler', issue: 'No light', priority: 'High', assigned_to: '', created: '2026-12-01', due: '2026-12-05' };
+const good = { account: 'Standard', service: 'Service down', homes_affected: '', businesses_affected: '', team: 'Residential', customer: 'Test', town: 'buhler', issue: 'No light', priority: 'High', assigned_to: '', created: '2026-12-01', due: '2026-12-05' };
 const HEAD = 'id,customer,town,issue,priority,status,assigned_to,created,due\n';
 
 test('sample data: 9 orders, duplicate WO-1002 skipped, nothing rejected', () => {
@@ -112,7 +112,7 @@ test('search, filters, sort and past due', () => {
   assert.deepEqual(ids({ search: 'nguyen buhler' }), ['WO-1001', 'WO-1006']);
   assert.deepEqual(ids({ town: 'Inman', status: 'Scheduled' }), ['WO-1010']);
   assert.deepEqual(ids({ priority: 'Not set' }), ['WO-1005']);
-  assert.deepEqual(ids({ show: 'data' }), ['WO-1008', 'WO-1010', 'WO-1005']);
+  assert.deepEqual(ids({ show: 'data' }), ['WO-1008', 'WO-1001', 'WO-1010', 'WO-1005']);
   assert.equal(ids({})[0], 'WO-1004');
   assert.equal(ids({ sort: 'desc' })[0], 'WO-1009');
   assert.equal(L.isPastDue(get(state, 'WO-1001'), '2026-11-04'), false);
@@ -123,7 +123,7 @@ test('summary', () => {
   const s = L.summary(sample().state.orders, TODAY);
   assert.deepEqual(s.byStatus, { New: 1, Scheduled: 3, 'In Progress': 2, Completed: 2, Cancelled: 1 });
   assert.equal(s.pastDue, 6);
-  assert.equal(s.flagged, 3);
+  assert.equal(s.flagged, 4);
   assert.equal(s.avgDaysOpen, 2);
   assert.equal(s.estimated, 2);
 });
@@ -135,12 +135,12 @@ test('export can be imported again, and formulas are made safe', () => {
   assert.match(L.toCsv([{ id: 'WO-1', customer: '=1+1, x' }]), /"'=1\+1, x"/);
 });
 
-test('urgent sort: past due first, business before residential, closed last', () => {
+test('urgent sort: highest score first, closed last', () => {
   const { state } = sample();
   const ids = L.filterOrders(state, { sort: 'urgent' }, boss, TODAY).map((o) => o.id);
-  assert.deepEqual(ids, ['WO-1001', 'WO-1005', 'WO-1002', 'WO-1010', 'WO-1006', 'WO-1003', 'WO-1004', 'WO-1008', 'WO-1009']);
+  assert.deepEqual(ids, ['WO-1001', 'WO-1002', 'WO-1005', 'WO-1006', 'WO-1010', 'WO-1003', 'WO-1004', 'WO-1008', 'WO-1009']);
   const early = L.filterOrders(state, { sort: 'urgent' }, boss, '2026-11-05').map((o) => o.id);
-  assert.deepEqual(early.slice(0, 2), ['WO-1001', 'WO-1006']); // 1001 is late, 1006 clashes with it
+  assert.deepEqual(early.slice(0, 2), ['WO-1001', 'WO-1002']); // line damage and late, then a business
 });
 
 test('reschedule flags: call-ins, delays and overlapping jobs', () => {
@@ -210,14 +210,35 @@ test('teams: guessed on import, filterable, and matched in recommendations', () 
   assert.deepEqual(L.allowedStatuses(get(state, 'WO-1002'), admin), []);
 });
 
-test('orders that affect more customers go first, even when others are late', () => {
+test('points: the breaking point between homes, business, enterprise and MDU', () => {
   let { state } = sample();
-  assert.equal(get(state, 'WO-1001').impact, 'Multiple customers');
-  assert.equal(get(state, 'WO-1003').impact, 'One customer');
-  const made = L.createOrder(state, { ...good, impact: 'Area outage', created: TODAY, due: '2027-01-05' }, boss);
-  const ids = L.filterOrders(made.state, { sort: 'urgent' }, boss, TODAY).map((o) => o.id);
-  assert.deepEqual(ids.slice(0, 2), [made.id, 'WO-1001']);
-  assert.equal(ids[ids.length - 1], 'WO-1009'); // closed orders stay last whatever they affected
+  const add = (over) => { const m = L.createOrder(state, { ...good, created: TODAY, due: '2027-01-05', ...over }, boss); assert.ok(m.id, JSON.stringify(m.errors)); state = m.state; return m.id; };
+  const points = (id) => L.score(get(state, id), state, TODAY).total;
+  const enterprise = add({ team: 'Business', account: 'Enterprise SLA' });
+  const block = add({ homes_affected: 12 });
+  const zone = add({ homes_affected: 60, businesses_affected: 1 }); // 60 homes and a church
+  const revenue = add({ team: 'Business', account: 'Top revenue account' });
+  const mdu = add({ account: 'MDU bulk agreement', homes_affected: 12 });
+  assert.deepEqual([zone, enterprise, revenue, mdu, block].map(points), [75, 55, 45, 37, 17]);
+  assert.deepEqual(L.filterOrders(state, { sort: 'urgent' }, boss, TODAY).slice(0, 4).map((o) => o.id), [zone, enterprise, revenue, mdu]);
+  assert.equal(L.breakingPoint(state), 50);
+  const slow = add({ team: 'Business', account: 'Enterprise SLA', service: 'No outage' });
+  assert.ok(points(slow) < points(enterprise));
+  state = L.setPoints(state, { enterprise: 90 }, admin).state; // operations moves the breaking point to 100 homes
+  assert.equal(L.breakingPoint(state), 100);
+  assert.ok(points(enterprise) > points(zone));
+  assert.throws(() => L.setPoints(state, { home: 5 }, boss), /Only an admin/);
+  assert.throws(() => L.setPoints(state, { home: -1 }, admin), /between/);
+});
+
+test('line damage uses a placeholder count until a dispatcher confirms it', () => {
+  let { state } = sample();
+  assert.equal(get(state, 'WO-1001').homes_affected, 10);
+  assert.match(L.warnings(get(state, 'WO-1001')).join(), /Confirm how many/);
+  state = L.updateOrder(state, 'WO-1001', { ...get(state, 'WO-1001'), homes_affected: '24' }, boss).state;
+  assert.deepEqual(L.warnings(get(state, 'WO-1001')), []);
+  assert.deepEqual(state.audit.slice(-1).map((a) => [a.field, a.old_value, a.new_value]), [['homes_affected', '10', '24']]);
+  assert.deepEqual(Object.keys(L.createOrder(state, { ...good, homes_affected: '2.5' }, boss).errors), ['homes_affected']);
 });
 
 test('call-ins: own only, logged on affected orders, jobs to cover in order', () => {
@@ -239,7 +260,7 @@ test('a job already rescheduled goes ahead of similar jobs', () => {
   state = L.updateOrder(state, 'WO-1003', { ...get(state, 'WO-1003'), due: '2026-11-20' }, boss).state;
   assert.equal(L.timesMoved(state, 'WO-1003'), 1);
   const ids = L.filterOrders(state, { sort: 'urgent' }, boss, TODAY).map((o) => o.id);
-  assert.deepEqual(ids.slice(0, 5), ['WO-1001', 'WO-1005', 'WO-1002', 'WO-1003', 'WO-1010']);
+  assert.deepEqual(ids, ['WO-1001', 'WO-1002', 'WO-1005', 'WO-1006', 'WO-1003', 'WO-1010', 'WO-1004', 'WO-1008', 'WO-1009']);
 });
 
 test('vacation flags jobs due while away and keeps that person off the recommendations', () => {
@@ -269,4 +290,17 @@ test('overtime: marked at 35 and 40 hours, this week only, recommended after oth
   hours('D. Ortiz', 40); assert.equal(L.overtime(state, 'D. Ortiz', TODAY).status, 'In overtime');
   assert.equal(L.overtime(state, 'D. Ortiz', '2027-01-03').hours, null); // a new week starts blank
   assert.throws(() => hours('D. Ortiz', 200), /between/);
+});
+
+test('weekends: business trouble must be answered the same day', () => {
+  const { state } = sample();
+  const SAT = '2027-01-02', MON = '2027-01-04';
+  assert.equal(L.respondToday(get(state, 'WO-1002'), SAT), true);
+  assert.equal(L.respondToday(get(state, 'WO-1002'), '2027-01-03'), true);
+  assert.equal(L.respondToday(get(state, 'WO-1002'), MON), false);
+  assert.equal(L.respondToday(get(state, 'WO-1005'), SAT), false); // a planned router swap, not trouble
+  assert.equal(L.respondToday(get(state, 'WO-1006'), SAT), false); // residential
+  assert.equal(L.respondToday(get(state, 'WO-1004'), SAT), false); // closed
+  assert.equal(L.score(get(state, 'WO-1002'), state, SAT).total - L.score(get(state, 'WO-1002'), state, MON).total, 20);
+  assert.equal(L.filterOrders(state, { sort: 'urgent' }, boss, SAT)[0].id, 'WO-1002');
 });
