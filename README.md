@@ -45,7 +45,7 @@ Does not:
 
 ## How I used Claude
 
-I gave Claude the brief and sample data. I asked it to build the app, check the code and capitalization in the document, log each step, and publish through my Chrome browser. Claude wrote the code, the tests and the first draft of this README. [STEPS.md](STEPS.md) lists each step and what was changed along the way.
+I gave Claude the brief and sample data. I asked it to build the app, check the code and capitalization in the document, log each step, and publish through my Chrome browser. After seeing the first version live, I asked for IdeaTek's brand color and easier reading and navigation. Claude wrote the code, the tests and the first draft of this README. [STEPS.md](STEPS.md) lists each step and what was changed along the way.
 
 ## Before using real customer data
 

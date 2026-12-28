@@ -15,6 +15,7 @@
 8. **Fixed what the browser run showed.** The audit log used "Created" for both a new order and its created date. The first is now "New work order".
 9. **Fixed the form layout.** Text boxes in the work order form were touching each other.
 10. **Published through Chrome:** created the public GitHub repository, uploaded the files and turned on GitHub Pages.
+11. **Improved the design after reviewing the live app.** I asked for the IdeaTek blue (`#188CCC`) and an app that is easier to read and navigate. Summary counts now filter the list, setup tools have their own menu, statuses are color-coded, and phones show cards. Buttons and links use a darker shade because white text on `#188CCC` is hard to read at small sizes.
 
 ## Decisions made along the way
 

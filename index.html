@@ -8,36 +8,48 @@
 </head>
 <body>
   <header>
-    <h1>Fiber Work Orders</h1>
-    <label>View as <select id="viewer"></select></label>
+    <div class="inner">
+      <h1>Fiber Work Orders</h1>
+      <label>View as <select id="viewer"></select></label>
+    </div>
   </header>
+  <nav class="dispatcher" aria-label="Setup tools">
+    <div class="inner">
+      <label class="button">Import CSV <input id="import" type="file" accept=".csv,text/csv"></label>
+      <button id="show-report" type="button">Import report</button>
+      <button id="techs" type="button">Technicians</button>
+      <button id="reset" type="button">Reset to sample data</button>
+    </div>
+  </nav>
   <main>
     <p id="message" role="status" hidden></p>
-    <section id="summary" aria-label="Summary"></section>
-
-    <section class="bar" aria-label="Search and filters">
-      <label class="grow">Search <input id="search" type="search" placeholder="ID, customer, town, issue, technician"></label>
-      <label>Status <select id="f-status"></select></label>
-      <label>Town <select id="f-town"></select></label>
-      <label>Priority <select id="f-priority"></select></label>
-      <label class="check"><input id="f-past" type="checkbox"> Past due only</label>
-      <button id="clear" type="button">Clear</button>
+    <section aria-labelledby="summary-title">
+      <h2 id="summary-title">Summary <span class="muted">Select a count to filter the list</span></h2>
+      <div id="summary"></div>
+      <p id="average"></p>
     </section>
 
-    <section class="bar">
-      <strong id="count" class="grow"></strong>
-      <button id="new" class="primary dispatcher" type="button">New work order</button>
-      <button id="export" type="button">Export this list to CSV</button>
-      <label class="button dispatcher">Import CSV <input id="import" type="file" accept=".csv,text/csv"></label>
-      <button id="techs" class="dispatcher" type="button">Technicians</button>
-      <button id="show-report" class="dispatcher" type="button">Import report</button>
-      <button id="reset" class="dispatcher" type="button">Reset to sample data</button>
+    <section aria-labelledby="list-title">
+      <div class="bar">
+        <h2 id="list-title" class="grow">Work orders <span id="count" class="muted"></span></h2>
+        <button id="export" type="button">Export this list to CSV</button>
+        <button id="new" class="primary dispatcher" type="button">New work order</button>
+      </div>
+      <div class="bar filters">
+        <label class="grow">Search <input id="search" type="search" placeholder="ID, customer, town, issue, technician"></label>
+        <label>Status <select id="f-status"></select></label>
+        <label>Town <select id="f-town"></select></label>
+        <label>Priority <select id="f-priority"></select></label>
+        <label class="check"><input id="f-past" type="checkbox"> Past due</label>
+        <label class="check"><input id="f-flagged" type="checkbox"> Needs a check</label>
+        <button id="clear" type="button">Clear filters</button>
+      </div>
     </section>
 
     <div class="table">
       <table>
         <thead><tr>
-          <th>ID</th><th>Customer</th><th>Town</th><th>Issue</th><th>Priority</th><th>Status</th><th>Technician</th><th>Created</th>
+          <th>ID</th><th>Status</th><th>Customer</th><th>Town</th><th>Issue</th><th>Priority</th><th>Technician</th><th>Created</th>
           <th id="due-head"><button id="sort" type="button">Due</button></th>
         </tr></thead>
         <tbody id="rows"></tbody>
@@ -46,7 +58,7 @@
   </main>
 
   <dialog id="order-dialog" aria-labelledby="order-title">
-    <h2 id="order-title"></h2>
+    <div class="dialog-head"><h2 id="order-title"></h2><button type="button" data-close>Close</button></div>
     <div id="order-warnings"></div>
     <div id="status-area"></div>
     <form id="order-form" novalidate>
@@ -54,7 +66,6 @@
       <p id="form-error" class="error" role="alert"></p>
       <div class="actions">
         <button id="save" class="primary" type="submit">Save</button>
-        <button type="button" data-close>Close</button>
       </div>
     </form>
     <div id="audit-area"></div>

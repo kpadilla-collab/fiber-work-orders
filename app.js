@@ -22,6 +22,8 @@
     select.replaceChildren(...options.map(([v, text]) => el('option', { value: v, textContent: text })));
     select.value = options.some(([v]) => v === value) ? value : options[0][0];
   }
+  const showDate = (d) => new Date(d + 'T12:00:00').toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' });
+  const pill = (status) => el('span', { className: 'pill ' + status.toLowerCase().replace(' ', '-'), textContent: status });
   function say(text) { $('message').textContent = text; $('message').hidden = !text; }
 
   // ---------- storage ----------
@@ -55,7 +57,7 @@
   // ---------- list ----------
   const filters = () => ({
     search: $('search').value, status: $('f-status').value, town: $('f-town').value,
-    priority: $('f-priority').value, pastDue: $('f-past').checked, sort,
+    priority: $('f-priority').value, pastDue: $('f-past').checked, flagged: $('f-flagged').checked, sort,
   });
 
   function render() {
@@ -69,27 +71,40 @@
     document.querySelectorAll('.dispatcher').forEach((n) => { n.hidden = user.role !== 'dispatcher'; });
 
     const s = L.summary(visible, today);
-    const stat = (value, label) => el('div', {}, el('b', { textContent: value }), el('span', { textContent: label }));
-    const notes = [s.estimated && `${s.estimated} estimated from due date`, s.excluded && `${s.excluded} left out (bad dates)`].filter(Boolean).join(', ');
+    // Each count is a button that turns the matching filter on or off.
+    const tile = (value, label, active, toggle) => {
+      const b = el('button', { type: 'button', onclick: () => { toggle(); render(); } }, el('b', { textContent: value }), label);
+      b.setAttribute('aria-pressed', String(active));
+      b.dataset.kind = label;
+      return b;
+    };
+    const f = filters();
+    const flip = (id) => () => { $(id).checked = !$(id).checked; };
+    const focused = document.activeElement && document.activeElement.closest('#summary button');
+    const focusKind = focused && focused.dataset.kind;
     $('summary').replaceChildren(
-      ...L.STATUSES.map((name) => stat(s.byStatus[name], name)),
-      stat(s.pastDue, 'Past due'),
-      stat(s.avgDaysOpen == null ? 'n/a' : s.avgDaysOpen.toFixed(1), 'Average days open, Completed' + (notes ? ` (${notes})` : '')),
+      ...L.STATUSES.map((name) => tile(s.byStatus[name], name, f.status === name, () => { $('f-status').value = f.status === name ? '' : name; })),
+      tile(s.pastDue, 'Past due', f.pastDue, flip('f-past')),
+      tile(s.flagged, 'Needs a check', f.flagged, flip('f-flagged')),
     );
+    if (focusKind) $('summary').querySelector(`[data-kind="${focusKind}"]`).focus();
+    const notes = [s.estimated && `${s.estimated} estimated from the due date`, s.excluded && `${s.excluded} left out because of bad dates`].filter(Boolean).join(', ');
+    $('average').replaceChildren('Average days open for Completed orders: ', el('strong', { textContent: s.avgDaysOpen == null ? 'n/a' : s.avgDaysOpen.toFixed(1) }), notes ? ` (${notes})` : '');
 
     const list = L.filterOrders(state, filters(), user, today);
-    $('count').textContent = `Showing ${list.length} of ${visible.length} work orders`;
+    $('count').textContent = `${list.length} of ${visible.length} shown`;
     $('sort').textContent = sort === 'asc' ? 'Due, earliest first' : 'Due, latest first';
     $('due-head').setAttribute('aria-sort', sort === 'asc' ? 'ascending' : 'descending');
     $('rows').replaceChildren(...list.map((o) => {
       const late = L.isPastDue(o, today);
-      const open = el('button', { type: 'button', textContent: o.id, onclick: () => openOrder(o.id) });
-      return el('tr', { className: late ? 'late' : '' },
-        el('td', {}, open), el('td', {}, o.customer), el('td', {}, o.town),
-        el('td', {}, o.issue, ...L.warnings(o).map((w) => el('div', { className: 'warn', textContent: 'Check: ' + w }))),
-        el('td', {}, o.priority || 'Not set'), el('td', {}, o.status), el('td', {}, o.assigned_to || 'Unassigned'),
-        el('td', { className: 'date' }, o.created),
-        el('td', { className: 'date' }, o.due, late ? el('span', { className: 'late-tag', textContent: 'Past due' }) : null));
+      const cell = (label, ...content) => { const td = el('td', {}, ...content); td.dataset.label = label; return td; };
+      return el('tr', { className: late ? 'late' : '', onclick: () => openOrder(o.id) }, // the ID button's click reaches this too
+        cell('ID', el('button', { type: 'button', textContent: o.id })), cell('Status', pill(o.status)),
+        cell('Customer', o.customer), cell('Town', o.town),
+        cell('Issue', el('div', {}, o.issue, ...L.warnings(o).map((w) => el('div', { className: 'warn', textContent: 'Check: ' + w })))),
+        cell('Priority', el('span', { className: o.priority === 'High' ? 'high' : '', textContent: o.priority || 'Not set' })),
+        cell('Technician', o.assigned_to || 'Unassigned'), cell('Created', showDate(o.created)),
+        cell('Due', el('div', {}, showDate(o.due), late ? el('span', { className: 'late-tag', textContent: 'Past due' }) : null)));
     }));
     if (!list.length) $('rows').append(el('tr', {}, el('td', { colSpan: 9, textContent: 'No work orders match.' })));
   }
@@ -123,7 +138,7 @@
       const buttons = L.allowedStatuses(o, user).map((s) => el('button', {
         type: 'button', textContent: s === 'Cancelled' ? 'Cancel this work order' : 'Move to ' + s, onclick: () => moveTo(s),
       }));
-      $('status-area').append(el('div', { className: 'status-row' }, el('strong', { textContent: 'Status: ' + o.status }), ...buttons));
+      $('status-area').append(el('div', { className: 'status-row' }, pill(o.status), ...buttons));
       const entries = state.audit.filter((a) => a.work_order_id === id).reverse();
       const table = el('table', {},
         el('thead', {}, el('tr', {}, ...['When', 'Who', 'What changed', 'Old value', 'New value'].map((h) => el('th', { textContent: h })))),
@@ -201,10 +216,10 @@
     render();
   });
   $('search').addEventListener('input', render);
-  for (const id of ['f-status', 'f-town', 'f-priority', 'f-past']) $(id).addEventListener('change', render);
+  for (const id of ['f-status', 'f-town', 'f-priority', 'f-past', 'f-flagged']) $(id).addEventListener('change', render);
   $('clear').addEventListener('click', () => {
     for (const id of ['search', 'f-status', 'f-town', 'f-priority']) $(id).value = '';
-    $('f-past').checked = false;
+    $('f-past').checked = $('f-flagged').checked = false;
     render();
   });
   $('sort').addEventListener('click', () => { sort = sort === 'asc' ? 'desc' : 'asc'; render(); });

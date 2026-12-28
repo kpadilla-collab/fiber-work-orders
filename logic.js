@@ -258,6 +258,7 @@
       .filter((o) => !f.town || o.town === f.town)
       .filter((o) => !f.priority || (f.priority === 'Not set' ? !o.priority : o.priority === f.priority))
       .filter((o) => !f.pastDue || isPastDue(o, today))
+      .filter((o) => !f.flagged || warnings(o).length > 0)
       .filter((o) => {
         const hay = key([o.id, o.customer, o.town, o.issue, o.assigned_to].join(' '));
         return words.every((w) => hay.includes(w));
@@ -277,6 +278,7 @@
     return {
       total: orders.length, byStatus, estimated, excluded,
       pastDue: orders.filter((o) => isPastDue(o, today)).length,
+      flagged: orders.filter((o) => warnings(o).length > 0).length,
       avgDaysOpen: spans.length ? spans.reduce((a, b) => a + b, 0) / spans.length : null,
     };
   }
