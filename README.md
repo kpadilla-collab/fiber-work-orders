@@ -47,6 +47,8 @@ Does not:
 
 I gave Claude the brief, then directed changes after seeing each version. Claude wrote the code, tests and first draft of this README. [PROMPTS.md](PROMPTS.md) has my prompts and results. [STEPS.md](STEPS.md) has the build log.
 
+I tested the live app as a technician, on my computer and my phone. I completed the fiber cut and flagged the slow speeds job as needing an additional router. That showed me three things to change: technicians needed a way to send a job back to dispatch, it had to require a note, and the most urgent job had to be at the top on a phone. I also found a gap: jobs already In Progress in the old export have no arrival time, so they are left out of the on-time number.
+
 ## Before real customer data
 
 1. Add a server, database and logins, with role checks on the server.

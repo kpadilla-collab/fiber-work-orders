@@ -2,6 +2,8 @@
 
 **Part 6 started:** Monday, December 28, 2026, 2:25 PM Central
 
+**Part 6 ended:** 3:33 PM Central (68 minutes). The only change after that was adding this end time and my testing notes to the README.
+
 1. **Read the brief.** Claude read the attached file and the Google Doc and confirmed they match.
 2. **Checked the text copied from the document.** The exported copy adds backslashes that are not part of the code or data.
    - The CSV header `assigned\_to` was corrected to `assigned_to`.
