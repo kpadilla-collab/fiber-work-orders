@@ -7,11 +7,12 @@ const L = require('../logic.js');
 
 const csv = fs.readFileSync(path.join(__dirname, '../data/work-orders.csv'), 'utf8');
 const boss = { role: 'dispatcher', name: '' };
+const admin = { role: 'admin', name: '' };
 const nguyen = { role: 'technician', name: 'T. Nguyen' };
 const TODAY = '2026-12-28';
 const sample = () => L.importCsv(L.emptyState(), csv);
 const get = (s, id) => s.orders.find((o) => o.id === id);
-const good = { customer: 'Test', town: 'buhler', issue: 'No light', priority: 'High', assigned_to: '', created: '2026-12-01', due: '2026-12-05' };
+const good = { impact: 'One customer', team: 'Residential', customer: 'Test', town: 'buhler', issue: 'No light', priority: 'High', assigned_to: '', created: '2026-12-01', due: '2026-12-05' };
 const HEAD = 'id,customer,town,issue,priority,status,assigned_to,created,due\n';
 
 test('sample data: 9 orders, duplicate WO-1002 skipped, nothing rejected', () => {
@@ -111,7 +112,7 @@ test('search, filters, sort and past due', () => {
   assert.deepEqual(ids({ search: 'nguyen buhler' }), ['WO-1001', 'WO-1006']);
   assert.deepEqual(ids({ town: 'Inman', status: 'Scheduled' }), ['WO-1010']);
   assert.deepEqual(ids({ priority: 'Not set' }), ['WO-1005']);
-  assert.deepEqual(ids({ flagged: true }), ['WO-1008', 'WO-1010', 'WO-1005']);
+  assert.deepEqual(ids({ show: 'data' }), ['WO-1008', 'WO-1010', 'WO-1005']);
   assert.equal(ids({})[0], 'WO-1004');
   assert.equal(ids({ sort: 'desc' })[0], 'WO-1009');
   assert.equal(L.isPastDue(get(state, 'WO-1001'), '2026-11-04'), false);
@@ -132,4 +133,89 @@ test('export can be imported again, and formulas are made safe', () => {
   const again = L.importCsv(L.emptyState(), '\uFEFF' + L.toCsv(state.orders));
   assert.deepEqual(again.state.orders, state.orders);
   assert.match(L.toCsv([{ id: 'WO-1', customer: '=1+1, x' }]), /"'=1\+1, x"/);
+});
+
+test('urgent sort: past due first, business before residential, closed last', () => {
+  const { state } = sample();
+  const ids = L.filterOrders(state, { sort: 'urgent' }, boss, TODAY).map((o) => o.id);
+  assert.deepEqual(ids, ['WO-1001', 'WO-1005', 'WO-1002', 'WO-1010', 'WO-1006', 'WO-1003', 'WO-1004', 'WO-1008', 'WO-1009']);
+  const early = L.filterOrders(state, { sort: 'urgent' }, boss, '2026-11-05').map((o) => o.id);
+  assert.deepEqual(early.slice(0, 2), ['WO-1001', 'WO-1006']); // 1001 is late, 1006 clashes with it
+});
+
+test('reschedule flags: call-ins, delays and overlapping jobs', () => {
+  let { state } = sample();
+  const why = (id) => L.rescheduleReasons(get(state, id), state, TODAY).join(' | ');
+  assert.match(why('WO-1001'), /also in progress on WO-1006/);
+  assert.equal(why('WO-1010'), '');
+  state = L.setTechnician(state, 'D. Ortiz', { out_until: '2026-12-29' }, boss, TODAY).state;
+  assert.match(why('WO-1010'), /D. Ortiz is out through 2026-12-29/);
+  assert.equal(why('WO-1004'), ''); // completed
+  assert.equal(why('WO-1003'), '');
+  state = L.setDelay(state, 'WO-1001', 'Taking longer than expected', nguyen).state;
+  assert.match(why('WO-1003'), /T. Nguyen is delayed on WO-1001/);
+  assert.throws(() => L.setTechnician(state, 'D. Ortiz', { out_until: '2026-12-01' }, boss, TODAY), /past/);
+});
+
+test('recommendations: free before busy, nearest first, never someone who is out', () => {
+  let { state } = sample();
+  for (const [name, town] of [['A. Near', 'Hutchinson'], ['B. Far', 'McPherson'], ['C. Unknown', '']]) {
+    state = L.addTechnician(state, name, admin).state;
+    state = L.setTechnician(state, name, { town }, admin, TODAY).state;
+  }
+  const names = () => L.recommend(state, get(state, 'WO-1002'), TODAY).map((r) => r.name);
+  assert.deepEqual(names(), ['A. Near', 'D. Ortiz', 'B. Far', 'C. Unknown', 'T. Nguyen']);
+  state = L.setTechnician(state, 'A. Near', { out_until: TODAY }, boss, TODAY).state;
+  assert.equal(names()[0], 'D. Ortiz');
+  state = L.assign(state, 'WO-1002', 'D. Ortiz', boss).state;
+  assert.equal(get(state, 'WO-1002').assigned_to, 'D. Ortiz');
+  assert.throws(() => L.assign(state, 'WO-1002', 'T. Nguyen', nguyen), /Only a dispatcher/);
+});
+
+test('notes and additional work', () => {
+  let { state } = sample();
+  assert.throws(() => L.addNote(state, 'WO-1001', '  ', nguyen), /Write a note/);
+  assert.throws(() => L.addNote(state, 'WO-1010', 'x', nguyen), /not found/);
+  assert.throws(() => L.needsMoreWork(state, 'WO-1001', '', nguyen), /what work/);
+  assert.throws(() => L.needsMoreWork(state, 'WO-1003', 'x', nguyen), /Only for/);
+  state = L.needsMoreWork(state, 'WO-1001', 'Splice again', nguyen).state;
+  assert.equal(get(state, 'WO-1001').status, 'In Progress');
+  assert.equal(get(state, 'WO-1001').delay_reason, 'Needs additional work');
+  const r = L.needsMoreWork(state, 'WO-1004', 'Signal dropped again', boss);
+  assert.equal(get(r.state, 'WO-1004').status, 'Completed');
+  assert.deepEqual([r.id, get(r.state, r.id).status, get(r.state, r.id).follow_up_of], ['WO-1011', 'New', 'WO-1004']);
+  assert.throws(() => L.needsMoreWork(r.state, 'WO-1004', 'again', boss), /already open/);
+});
+
+test('MBS updates: changes only, with keys that stay the same', () => {
+  let { state } = sample();
+  assert.equal(L.mbsUpdates(state).length, 0);
+  state = L.changeStatus(state, 'WO-1001', 'Completed', nguyen).state;
+  const first = L.mbsUpdates(state);
+  assert.deepEqual(first.map((u) => [u.work_order_id, u.field, u.new_value]), [['WO-1001', 'status', 'Completed']]);
+  state = L.addNote(state, 'WO-1001', 'Done', nguyen).state;
+  assert.equal(L.mbsUpdates(state)[0].key, first[0].key);
+});
+
+test('teams: guessed on import, filterable, and matched in recommendations', () => {
+  let { state } = sample();
+  const team = (t) => L.filterOrders(state, { team: t }, boss, TODAY).map((o) => o.id).sort();
+  assert.deepEqual(team('Business'), ['WO-1002', 'WO-1004', 'WO-1005', 'WO-1009']);
+  assert.deepEqual(team('Residential'), ['WO-1001', 'WO-1003', 'WO-1006', 'WO-1008', 'WO-1010']);
+  state = L.setTechnician(state, 'D. Ortiz', { team: 'Residential' }, admin, TODAY).state;
+  assert.equal(L.recommend(state, get(state, 'WO-1002'), TODAY)[0].name, 'T. Nguyen');
+  assert.throws(() => L.setTechnician(state, 'D. Ortiz', { team: 'Business' }, boss, TODAY), /Only an admin/);
+  assert.throws(() => L.addTechnician(state, 'X', boss), /Only an admin/);
+  assert.throws(() => L.createOrder(state, good, admin), /Only a dispatcher/);
+  assert.deepEqual(L.allowedStatuses(get(state, 'WO-1002'), admin), []);
+});
+
+test('orders that affect more customers go first, even when others are late', () => {
+  let { state } = sample();
+  assert.equal(get(state, 'WO-1001').impact, 'Multiple customers');
+  assert.equal(get(state, 'WO-1003').impact, 'One customer');
+  const made = L.createOrder(state, { ...good, impact: 'Area outage', created: TODAY, due: '2027-01-05' }, boss);
+  const ids = L.filterOrders(made.state, { sort: 'urgent' }, boss, TODAY).map((o) => o.id);
+  assert.deepEqual(ids.slice(0, 2), [made.id, 'WO-1001']);
+  assert.equal(ids[ids.length - 1], 'WO-1009'); // closed orders stay last whatever they affected
 });
